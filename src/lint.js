@@ -100,6 +100,16 @@ export function lint(text) {
   // `title`/`meta`/`style`/`link`/`base` outside <head> are reported, and `fmt`
   // moves them into the head rather than leaving them as body text (SPEC §3).
   const inHead = new Set(head ? [head, ...descendants(head)] : []);
+  // The body `fmt` canonicalizes: the `<html>` element's own child, else the loose
+  // top-level one. A body nested anywhere else is kept as written (`structure`), and
+  // so is everything inside it.
+  const htmlEl = root.children.find((c) => isEl(c, 'html'));
+  const canonicalBody = (htmlEl && htmlEl.children.find((c) => isEl(c, 'body')))
+    ?? root.children.find((c) => isEl(c, 'body')) ?? null;
+  const relocatable = new Set();
+  for (const parent of [canonicalBody, htmlEl, root]) {
+    for (const child of parent?.children ?? []) relocatable.add(child);
+  }
   // A vocabulary element the head does not allow is content: `fmt` moves it into the
   // body, so the finding is fixable; a `<meta>` with nothing to declare is a warning.
   // Only the head's own children: those are what `fmt` relocates, so those are what a
@@ -126,10 +136,13 @@ export function lint(text) {
   }
   for (const [node, line] of headOnly) {
     if (inHead.has(node)) continue;
-    // Only a `<title>` that is a *direct child of `<body>`* is relocated by `fmt`;
-    // the rest are kept where they are and reported, so they must not be advertised
-    // as fixable — a nested one included.
-    const moved = HEAD_MOVED.has(node.name) && !!body && (body.children || []).includes(node);
+    // `fmt` relocates a `<title>` that is a direct child of the body it canonicalizes,
+    // or of the scaffolding it walks past (the document's own `<html>`, and the top
+    // level of a document with no `<html>`). Anywhere else — nested inside a kept
+    // element, or inside a `<body>` that is itself out of place — it stays where it
+    // is, so a finding about it must not promise a fix (invariant 4: the same
+    // `<b><body><title>` shape used to be reported fixable and never repaired).
+    const moved = HEAD_MOVED.has(node.name) && relocatable.has(node);
     add(line, 'misplaced-head', `<${node.name}> belongs in <head>`, moved);
   }
 

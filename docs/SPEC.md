@@ -108,7 +108,10 @@ blocks. No block inside an inline context.
 `head` (`<p>junk</p>`) is content: `fmt` moves it to the front of `body`, where a
 browser's parser puts it, and `lint` reports `misplaced-body`. A second `<head>` or a
 `<body>` out of place is malformed; `fmt` keeps it, its children join the canonical head,
-and `lint` reports `structure`.
+and `lint` reports `structure`. A `<title>` is relocated out of the body only where
+`fmt` canonicalizes that body (the one inside `<html>`, else the loose one); written
+inside an out-of-place `<body>` it stays there, so `lint` reports its `misplaced-head`
+finding as one `fmt` does not repair.
 
 ## 4. Canonical serialization (normative)
 
@@ -150,6 +153,9 @@ content of a dropped element stays in its parent.
      whitespace at the end of a block's content is removed.
    - Interior single spaces are preserved: `<p>Hello <strong>x</strong>!</p>`.
      A whitespace-only text node between two inline elements becomes one space.
+     Two text runs next to each other are one run: markup that produced no node
+     between them (a stray end tag) or an empty inline element that normalization
+     removed does not split the run, so its whitespace collapses once.
    - Empty text nodes are dropped.
    - `pre` content is verbatim except: each continuation line (line 2 onward) is
      indented to the element's own indentation and parsing removes exactly the
@@ -164,7 +170,8 @@ content of a dropped element stays in its parent.
    `<b>`→`<strong>`, `<i>`→`<em>`, `<strike>`→`<s>`, `align` on `td`/`th`
    → `data-align`, presentational attributes (`border`, `cellpadding`, `bgcolor`,
    `color`, `face`, `valign`, `style`, `class`, `role`) and event handlers
-   (`on*` — code, not content) are dropped with a warning, a stray `=` between
+   (`on*` — code, not content) are dropped with a warning, on every element
+   (`body` included, whether or not the document has an `<html>`), a stray `=` between
    attributes is skipped,
    nested identical inline elements (`<em><em>x</em></em>`) are merged, and empty
    inline elements are removed. Unknown elements and unknown attributes are

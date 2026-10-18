@@ -116,8 +116,19 @@ function stripRawBlank(text) {
  *  holds a reference to the text it replaces. */
 function fixWhitespace(children) {
   const block = hasBlockChild(children);
-  const kept = [];
+  // Two text nodes with nothing between them are one run of text, whatever markup
+  // separated them: a stray end tag produces no node at all, and an empty inline
+  // element was removed above. Without this the model sees half a run on each side
+  // of the seam, emits two spaces where a reader sees one, and collapses them on
+  // the next pass — `fmt` must be idempotent (SPEC §4.4, §4.7).
+  const runs = [];
   for (const child of children) {
+    const last = runs[runs.length - 1];
+    if (child.type === 'text' && !child.mode && last?.type === 'text' && !last.mode) last.text += child.text;
+    else runs.push(child);
+  }
+  const kept = [];
+  for (const child of runs) {
     if (child.type !== 'text' || child.mode) { kept.push(child); continue; }
     const text = child.text;
     if (text !== '' && !needsCollapsing.test(text)) { kept.push(child); continue; }
@@ -245,7 +256,11 @@ export function normalizeDocument(root, warnings = [], opts = {}) {
   const body = {
     type: 'element',
     name: 'body',
-    attrs: oldBody ? oldBody.attrs : {},
+    // A body that arrived without an <html> around it is not a child of the element
+    // `normalizeElement` walks, so its attributes used to skip `cleanAttrs` and
+    // survive one `fmt` before the next pass dropped them (SPEC §4.6, and §4.7
+    // because the two passes then disagree).
+    attrs: cleanAttrs('body', oldBody ? oldBody.attrs : {}, warnings),
     // Head content goes to the *front* of the body: a browser's parser reprocesses it in
     // "after head" mode, so `<head><h1>A</h1></head><body><p>B</p>` reads A then B.
     children: normalizeChildren([...headContent, ...headText, ...remainder], 'body', warnings),

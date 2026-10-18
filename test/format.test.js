@@ -63,6 +63,35 @@ test('inline spacing survives; block edges and runs do not', () => {
   ]);
 });
 
+test('two runs of whitespace with nothing between them are one run', () => {
+  // SPEC §4.4: a run collapses to one space. Markup that produces no node — a stray
+  // end tag, or an empty inline element `normalizeChildren` removes — used to split a
+  // run in two, so the model emitted two spaces and collapsed them on the next pass
+  // (SPEC §4.7). The rendered text is the same either way; the bytes were not.
+  const removed = fmt('<body><img alt="a" src="x.png">\n<mark></mark>\n<ins>word word</ins></body>');
+  assert.match(removed, /<img alt="a" src="x\.png"> <ins>word word<\/ins>/);
+  assert.equal(fmt(removed), removed);
+  // A stray end tag leaves the text on both sides with no node between them.
+  const stray = fmt('a\n</pre>\nb');
+  assert.match(stray, /<body>a b<\/body>/);
+  assert.equal(fmt(stray), stray);
+});
+
+test('a loose <body> is normalized like a body inside <html>', () => {
+  // The body of a document that arrives without an <html> around it is built from the
+  // loose element, not from the walk `normalizeElement` does, so its attributes used to
+  // skip `cleanAttrs`: `fmt` kept a `style`/`class`/`on*` the next pass dropped
+  // (SPEC §4.6, and §4.7 because the two passes disagreed).
+  const out = fmt('<body style="color:red" class="c" onclick="x()" data-x="1"><p>x</p></body>');
+  assert.match(out, /<body data-x="1">/, 'an unknown attribute is still content');
+  assert.equal(out.includes('color:red'), false);
+  assert.equal(out.includes('class="c"'), false);
+  assert.equal(fmt(out), out);
+  const warnings = format('<body style="color:red">', { style: 'none' }).warnings;
+  assert.ok(warnings.some((w) => w === 'body: dropped attribute "style" (presentational or event handler)'),
+    'dropping it is reported, like on any other element');
+});
+
 test('table cells are one per line; alignment moves to data-align', () => {
   assert.deepEqual(bodyOf(fmt('<body><table><tr><th>a</th><td align="right">2</td></tr></table></body>')), [
     '    <table>',
@@ -222,6 +251,29 @@ test('a finding fmt cannot repair is not advertised as fixable', () => {
   assert.equal(findings.length, 1);
   assert.equal(findings[0].fixable, false, 'fmt keeps an unknown element (invariant 5)');
   assert.equal(fmt(fmt(doc)), fmt(doc));
+
+  // A `<title>` is relocated only from the body `fmt` canonicalizes. One inside a
+  // `<body>` that is itself out of place — kept as written, and reported as
+  // `structure` — used to be reported fixable, so `lint` said "run fmt -w" about a
+  // finding `fmt` never repaired; the exit code stayed 1 forever (invariant 4).
+  const nested = fmt('<b><body><title>T</title></body></b>');
+  const titles = lint(nested).filter((f) => f.rule === 'misplaced-head');
+  assert.deepEqual(titles.map((f) => f.fixable), [false]);
+  assert.deepEqual(lint(nested).filter((f) => f.fixable), [], 'a canonical file has nothing fmt could fix');
+  assert.equal(fmt(nested), nested);
+  // The shapes `fmt` does relocate from, so this stays a rule and not a blanket
+  // "never fixable": the loose body, the document's own body, and a top-level title
+  // with no body at all. Each ends up as the head's `<title>`.
+  for (const movable of ['<body><title>T</title><p>x</p></body>', '<title>T</title><p>x</p>',
+    '<body><p>x</p><title>T</title></body>']) {
+    assert.match(fmt(movable), /<head>[\s\S]*<title>T<\/title>[\s\S]*<\/head>/, movable);
+    assert.deepEqual(lint(fmt(movable)), [], movable);
+  }
+  // A title the head already has wins, and the body's duplicate is dropped with a
+  // warning; the finding still has to disappear after `fmt`.
+  const duplicate = '<head><title>h</title></head><body><title>T</title><p>x</p></body>';
+  assert.match(fmt(duplicate), /<head>[\s\S]*<title>h<\/title>[\s\S]*<\/head>/);
+  assert.deepEqual(lint(fmt(duplicate)).filter((f) => f.rule === 'misplaced-head'), []);
 });
 
 test('a comment between two text runs stays inline', () => {

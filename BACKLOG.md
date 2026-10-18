@@ -20,6 +20,31 @@ The last round found three more, all fixed in the commits that follow it:
   Node-22-only helper in `test/`, `e2e/`, `bin/` or `tools/` would have been invisible.
   It scans them now (verified by planting one).
 
+A round after that is not a review but a fuzz: the three properties `format()` is
+defined by — idempotence, canonical output lints clean, no character lost — were checked
+on 12 000 generated documents, half of them junk (stray end tags, empty inline elements,
+nested heads, character references, unknown elements, deep nesting) and half well-formed
+vocabulary-only bodies. It found three bugs, all fixed:
+
+- **A run of whitespace split by markup that produces no node was emitted as two
+  spaces.** An empty inline element removed by normalization, or a stray end tag,
+  left two text nodes with nothing between them; each half collapsed on its own, so
+  `fmt` wrote two spaces, and the next pass collapsed them into one. Adjacent text
+  nodes are one run now (SPEC §4.4).
+- **A loose `<body>` (a document with no `<html>`) kept the presentational and event
+  attributes `fmt` drops everywhere else**, because it was built from the loose element
+  rather than from the walk `normalizeElement` does. The first `fmt` kept
+  `style`/`class`/`on*`, the second dropped them. It goes through `cleanAttrs` now
+  (SPEC §4.6).
+- **`lint` called a `<title>` inside an out-of-place `<body>` fixable** — the walk
+  remembered the last body it saw, `fmt` canonicalizes the document's own one, so the
+  advice "run `neodoc fmt -w`" was about a finding `fmt` never touched and the exit
+  code stayed 1. Only a direct child of the body `fmt` canonicalizes (or of the
+  scaffolding it walks past) is advertised as relocatable now.
+
+The check lives in `test/properties.test.js`: fixed-seed generators, properties-only
+assertions, so it needs no editing when canonical output changes.
+
 ## Accepted / by design
 
 - **A `<template><script>` is refused, not ignored.** A template is inert only while its
@@ -68,8 +93,8 @@ The last round found three more, all fixed in the commits that follow it:
 ## How to run the checks this backlog was written against
 
 ```bash
-npm test                       # 158 tests
+npm test                       # 162 tests
 npx oxlint                     # errors only; one style rule is a deliberate warning
 node tools/bundle.js --check   # the committed editor page must match its modules
-npx playwright test            # 24 e2e cases in three engines
+npx playwright test            # 27 e2e cases × 7 browser projects
 ```
