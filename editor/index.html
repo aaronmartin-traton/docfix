@@ -16,31 +16,31 @@
     page do: the HTML parser moves them into the body, where format() keeps them.
   -->
   <div id="toolbar" role="toolbar" aria-label="Document commands">
-    <button type="button" data-cmd="open" aria-label="Open file">Open</button>
-    <button type="button" data-cmd="save" aria-label="Save file">Save</button>
+    <button type="button" data-cmd="open" aria-label="Open file" title="Open (choose a .nd.html file)">Open</button>
+    <button type="button" data-cmd="save" aria-label="Save file" title="Save (Ctrl+S)">Save</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" data-cmd="strong" aria-label="Bold">B</button>
-    <button type="button" data-cmd="em" aria-label="Italic">I</button>
-    <button type="button" data-cmd="u" aria-label="Underline">U</button>
-    <button type="button" data-cmd="s" aria-label="Strikethrough">S</button>
-    <button type="button" data-cmd="code" aria-label="Inline code">&lt;&gt;</button>
-    <button type="button" data-cmd="mark" aria-label="Highlight">==</button>
-    <button type="button" data-cmd="a" aria-label="Link">Link</button>
+    <button type="button" data-cmd="strong" aria-label="Bold" title="Bold (Ctrl+B)">B</button>
+    <button type="button" data-cmd="em" aria-label="Italic" title="Italic (Ctrl+I)">I</button>
+    <button type="button" data-cmd="u" aria-label="Underline" title="Underline (Ctrl+U)">U</button>
+    <button type="button" data-cmd="s" aria-label="Strikethrough" title="Strikethrough">S</button>
+    <button type="button" data-cmd="code" aria-label="Inline code" title="Inline code">&lt;&gt;</button>
+    <button type="button" data-cmd="mark" aria-label="Highlight" title="Highlight">==</button>
+    <button type="button" data-cmd="a" aria-label="Link" title="Link (Ctrl+K)">Link</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" data-cmd="h1" aria-label="Heading 1">H1</button>
-    <button type="button" data-cmd="h2" aria-label="Heading 2">H2</button>
-    <button type="button" data-cmd="h3" aria-label="Heading 3">H3</button>
-    <button type="button" data-cmd="ul" aria-label="Bullet list">UL</button>
-    <button type="button" data-cmd="ol" aria-label="Numbered list">OL</button>
-    <button type="button" data-cmd="blockquote" aria-label="Block quote">Quote</button>
-    <button type="button" data-cmd="pre" aria-label="Code block">Code</button>
-    <button type="button" data-cmd="hr" aria-label="Horizontal rule">Rule</button>
-    <button type="button" data-cmd="img" aria-label="Insert image">Image</button>
+    <button type="button" data-cmd="h1" aria-label="Heading 1" title="Heading 1 (Alt+1)">H1</button>
+    <button type="button" data-cmd="h2" aria-label="Heading 2" title="Heading 2 (Alt+2)">H2</button>
+    <button type="button" data-cmd="h3" aria-label="Heading 3" title="Heading 3 (Alt+3)">H3</button>
+    <button type="button" data-cmd="ul" aria-label="Bullet list" title="Bullet list (Ctrl+Shift+8)">UL</button>
+    <button type="button" data-cmd="ol" aria-label="Numbered list" title="Numbered list (Ctrl+Shift+7)">OL</button>
+    <button type="button" data-cmd="blockquote" aria-label="Block quote" title="Block quote">Quote</button>
+    <button type="button" data-cmd="pre" aria-label="Code block" title="Code block">Code</button>
+    <button type="button" data-cmd="hr" aria-label="Horizontal rule" title="Horizontal rule">Rule</button>
+    <button type="button" data-cmd="img" aria-label="Insert image" title="Insert image">Image</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" data-cmd="comment" aria-label="Comment on selection">Comment</button>
-    <button type="button" data-cmd="suggest" aria-label="Suggest changes" aria-pressed="false">Suggest</button>
-    <button type="button" data-cmd="accept" aria-label="Accept changes in block">Accept</button>
-    <button type="button" data-cmd="reject" aria-label="Reject changes in block">Reject</button>
+    <button type="button" data-cmd="comment" aria-label="Comment on selection" title="Comment on selection (Alt+M)">Comment</button>
+    <button type="button" data-cmd="suggest" aria-label="Suggest changes" aria-pressed="false" title="Suggest changes (tracked &lt;ins&gt;/&lt;del&gt;)">Suggest</button>
+    <button type="button" data-cmd="accept" aria-label="Accept changes in block" title="Accept suggested changes in this block">Accept</button>
+    <button type="button" data-cmd="reject" aria-label="Reject changes in block" title="Reject suggested changes in this block">Reject</button>
     <span class="sep" aria-hidden="true"></span>
     <label class="switch"><input type="checkbox" id="embed" checked> embed images</label>
   </div>
@@ -53,8 +53,9 @@
 
   <div id="statusbar">
     <span id="st-dirty" data-dirty="false">saved</span>
-    <span id="st-state">no file open</span>
+    <span id="st-state" aria-live="polite">no file open</span>
     <span id="st-blocks">0 blocks</span>
+    <span id="st-words">0 words</span>
     <span id="st-sel">body</span>
     <span id="st-comments">0 comments</span>
     <button type="button" data-cmd="copy-cli" aria-label="Copy the neodoc command">Copy CLI</button>

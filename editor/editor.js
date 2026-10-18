@@ -17,7 +17,7 @@
 
 import { format, formatFragment, serialize } from '../src/format.js';
 import { parse } from '../src/parse.js';
-import { RENAMES, VOCAB, isAttrAllowed, isExecutableUrl } from '../src/tree.js';
+import { INLINE, RENAMES, VOCAB, isAttrAllowed, isExecutableUrl } from '../src/tree.js';
 import { query } from '../src/select.js';
 import { fromMarkdown } from '../src/markdown.js';
 import {
@@ -86,7 +86,7 @@ function unsafeHeadElements(root) {
 
 const state = {
   name: 'untitled.nd.html', mode: 'inline', dirty: false, handle: null, suggest: false,
-  embed: true, undo: [], savedText: '', mtime: 0,
+  embed: true, undo: [], redo: [], savedText: '', mtime: 0,
 };
 
 // An entry is a copy of the whole document, so the history is bounded by bytes.
@@ -315,6 +315,8 @@ function snapshot(text) {
   lastSnapshotAt = Date.now();
   if (state.undo[state.undo.length - 1] === current) return;
   state.undo.push(current);
+  // New history ends the redo branch: forward is only what undo just put aside.
+  state.redo.length = 0;
   let bytes = state.undo.reduce((n, t) => n + t.length, 0);
   while (state.undo.length > 1 && bytes > UNDO_BYTES) bytes -= state.undo.shift().length;
 }
@@ -335,13 +337,29 @@ function undo() {
   while (text !== undefined && text === here) text = state.undo.pop();
   if (text === undefined) { status('nothing to undo'); return; }
   const keep = caretMark();
+  // The state being left is what redo comes back to.
+  state.redo.push(here);
   const { text: canonical } = format(text, { style: modeOfText(text) });
   applyDocument(canonical);
   // Undoing back to what was saved is not "unsaved".
   state.dirty = canonical !== state.savedText;
   refresh();
   restoreCaret(keep);
-  status(`undone — ${state.undo.length ? `${state.undo.length} more step(s)` : `dirty: ${state.dirty}`}`);
+  status(`undone — ${state.undo.length ? `${state.undo.length} more step(s)` : 'beginning'}`);
+}
+
+/** Step forward again through what undo put aside. */
+function redo() {
+  const text = state.redo.pop();
+  if (text === undefined) { status('nothing to redo'); return; }
+  const keep = caretMark();
+  state.undo.push(documentText());
+  const { text: canonical } = format(text, { style: modeOfText(text) });
+  applyDocument(canonical);
+  state.dirty = canonical !== state.savedText;
+  refresh();
+  restoreCaret(keep);
+  status(`redone — ${state.redo.length ? `${state.redo.length} more step(s)` : 'latest'}`);
 }
 
 /**
@@ -465,6 +483,7 @@ async function openText(name, src, handle = null) {
   state.handle = handle;
   state.dirty = false;
   state.undo.length = 0;
+  state.redo.length = 0;
   state.savedText = canonical;
   applyDocument(canonical);
   refreshComments();
@@ -579,7 +598,7 @@ function liveSelector(el) {
     // make the printed command edit the wrong element. What this builds
     // (`body > tag#id:nth-of-type(n)`) is always something the selector engine can run,
     // so there is nothing to validate — and validating would parse the document.
-    const unique = n.id && /^[A-Za-z_][-\w]*$/.test(n.id) && document.querySelectorAll(`#${n.id}`).length === 1;
+    const unique = n.id && /^[A-Za-z_][-\w]*$/.test(n.id) && document.getElementById(n.id) === n;
     if (unique) seg += `#${n.id}`;
     else if (sameTag.length > 1) seg += `:nth-of-type(${sameTag.indexOf(n) + 1})`;
     parts.unshift(seg);
@@ -695,6 +714,9 @@ function runInlineRule() {
 
 function onInput(e) {
   if (e && e.inputType && !/^insert(Text|CompositionText|FromComposition)$/.test(e.inputType)) return;
+  // Provisional IME text is not a keystroke: rewriting it mid-composition
+  // (a `*` inside a pinyin sequence) corrupts the composition's state.
+  if (e && e.isComposing) return;
   if (state.suggest) return; // suggest mode inserts its own nodes
   runBlockRule();
   runInlineRule();
@@ -833,9 +855,9 @@ function ancestorNamed(node, name) {
 // -------------------------------------------------------------------- keyboard
 
 function onEnter(e) {
-  snapshot();
   const r = caretRange();
   if (!r) return;
+  snapshot();
   e.preventDefault();
   const block = blockOf(r.startContainer);
   if (!block) {
@@ -924,11 +946,13 @@ function onShiftEnter(e) {
 }
 
 function onBackspace(e) {
-  snapshot();
   const r = caretRange();
   if (!r || !r.collapsed || state.suggest) return;
   const block = blockOf(r.startContainer);
   if (!block || !atBlockStart(r, block)) return;
+  // The guards above are the no-op case (backspace inside text): skipping them
+  // costs a whole-document serialization per keystroke that would be discarded.
+  snapshot();
   const name = block.nodeName.toLowerCase();
   if (name.startsWith('h') || name === 'li' || name === 'p') {
     if (!blockEmpty(block)) return;
@@ -959,10 +983,10 @@ function onBackspace(e) {
 }
 
 function onTab(e) {
-  snapshot();
   const r = caretRange();
   const block = r && blockOf(r.startContainer);
   if (!block || block.nodeName !== 'LI') return;
+  snapshot();
   e.preventDefault();
   const list = block.parentNode;
   // A bare `<li>` — a paste can leave one, or a file can hold one — has no list to
@@ -1194,13 +1218,13 @@ function markdownNodes(md) {
   return sanitizedNodes(html);
 }
 function onPaste(e) {
-  snapshot();
   const dt = e.clipboardData;
   if (!dt) return;
   const html = dt.getData('text/html');
   const md = dt.getData('text/markdown');
   const plain = dt.getData('text/plain');
   if (!html && !md && !plain) return;
+  snapshot();
   e.preventDefault();
   if (html) return insertNodes(sanitizedNodes(html));
   if (md) return insertNodes(markdownNodes(md));
@@ -1236,7 +1260,9 @@ function insertNodes(nodes) {
   if (!nodes.length) return;
   const r = caretRange();
   if (!r) return;
-  const hasBlock = nodes.some((n) => n.nodeType === 1 && !['A', 'CODE', 'STRONG', 'EM', 'S', 'U', 'MARK', 'INS', 'DEL', 'SUB', 'SUP', 'IMG', 'BR', 'SPAN'].includes(n.nodeName));
+  // The vocabulary says what is inline (SPEC §3); `span` rides along as the one
+  // non-vocabulary element a paste may carry that must not become a block.
+  const hasBlock = nodes.some((n) => n.nodeType === 1 && !(n.nodeName === 'SPAN' || INLINE.has(n.nodeName.toLowerCase())));
   const block = blockOf(r.startContainer);
   if (!hasBlock || !block) return insertInline(nodes);
   const insideLi = ['UL', 'OL'].includes(block.parentNode.nodeName);
@@ -1420,7 +1446,11 @@ async function openFile() {
         }],
       });
       const file = await handle.getFile();
-      return openText(file.name, await file.text(), handle);
+      // `file.text()` would decode bad bytes as U+FFFD and the next save would
+      // destroy them for good — the same refusal the input path makes.
+      const text = await readDocFile(file);
+      if (text !== null) return openText(file.name, text, handle);
+      return;
     } catch (err) {
       if (err && err.name === 'AbortError') return;
     }
@@ -1437,6 +1467,7 @@ async function openFile() {
  */
 function refresh() {
   $('#st-blocks').textContent = `${blocksInBody().length} blocks`;
+  countWordsSoon();
   const sel = caretRange();
   const block = sel ? blockOf(sel.startContainer) : null;
   const path = block ? liveSelector(block) : 'body';
@@ -1444,6 +1475,18 @@ function refresh() {
   $('#st-cli').textContent = `neodoc get ${state.name} '${path}'`;
   $('#st-dirty').textContent = state.dirty ? 'unsaved' : 'saved';
   $('#st-dirty').dataset.dirty = String(state.dirty);
+}
+
+// Counting words walks the whole document, so it cannot run per keystroke
+// (SPEC §9): it catches up on the same pause the typing history does.
+let wordsTimer = 0;
+function countWordsSoon() {
+  if (wordsTimer) return;
+  wordsTimer = setTimeout(() => {
+    wordsTimer = 0;
+    const text = blocksInBody().map((b) => b.textContent).join(' ');
+    $('#st-words').textContent = `${(text.match(/\S+/g) || []).length} words`;
+  }, 400);
 }
 
 /** The comment sidebar and its count: these need the tree, so only when it can have
@@ -1507,7 +1550,7 @@ document.addEventListener('keydown', (e) => {
     if (CHROME.contains(document.getSelection() && document.getSelection().anchorNode)) return;
     e.preventDefault();
     if (key === 'z' && !e.shiftKey) undo();
-    else status('redo is not available — the editor keeps undo only');
+    else redo();
     return;
   }
   if (e.altKey) {

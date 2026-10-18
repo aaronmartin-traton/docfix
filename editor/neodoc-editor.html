@@ -12,7 +12,8 @@
 
 #chrome { position: fixed; inset: 0; pointer-events: none; z-index: 10; font: 13px system-ui, sans-serif; color: #111; }
 #chrome button, #chrome input, #chrome label { pointer-events: auto; }
-
+/* Keyboard focus must stay visible even though the document's own outline is off. */
+#chrome :focus-visible { outline: 2px solid #7aa7e0; outline-offset: 1px; }
 /* Document content must not hide under the fixed toolbars. */
 @media screen {
   body { padding-top: 3.4rem; padding-bottom: 2.6rem; padding-right: 17rem; }
@@ -72,6 +73,32 @@ body:focus { outline: none; }
 p:empty, h1:empty, h2:empty, h3:empty, h4:empty, h5:empty, h6:empty, li:empty {
   min-height: 1.2em;
 }
+
+/* ---- dark chrome: the document already follows the scheme (SPEC §6); the
+   editor's own bars must not stay light around a dark page ---- */
+@media (prefers-color-scheme: dark) {
+  #chrome { color: #e6e6ea; }
+  #toolbar { background: #1f1f23; border-bottom-color: #34343a; }
+  #toolbar button { background: #2a2a30; border-color: #45454d; color: inherit; }
+  #toolbar button:hover { background: #37373f; }
+  #toolbar button[aria-pressed="true"] { background: #1d3a5f; border-color: #4a7ec0; }
+  #toolbar .sep { background: #45454d; }
+  #sidebar { background: #1b1b1f; border-left-color: #34343a; }
+  #sidebar h2 { color: #9a9aa2; }
+  #sidebar li { background: #242429; border-color: #3a3a41; }
+  #sidebar li b { color: #cfcfd6; }
+  #sidebar li blockquote { border-left-color: #3a3a41; color: #9a9aa2; }
+  #statusbar { background: #1f1f23; border-top-color: #34343a; }
+  #statusbar #st-state, #statusbar #st-sel { color: #b6b6be; }
+  #statusbar #st-cli { color: #9a9aa2; }
+  #statusbar #st-dirty[data-dirty="true"] { color: #e08a4f; }
+}
+
+/* ---- print: the chrome is screen furniture, the document is the page ---- */
+@media print {
+  #chrome { display: none; }
+  body { padding: 0 !important; }
+}
 </style>
 </head>
 <body contenteditable="true" spellcheck="false">
@@ -85,31 +112,31 @@ p:empty, h1:empty, h2:empty, h3:empty, h4:empty, h5:empty, h6:empty, li:empty {
     page do: the HTML parser moves them into the body, where format() keeps them.
   -->
   <div id="toolbar" role="toolbar" aria-label="Document commands">
-    <button type="button" data-cmd="open" aria-label="Open file">Open</button>
-    <button type="button" data-cmd="save" aria-label="Save file">Save</button>
+    <button type="button" data-cmd="open" aria-label="Open file" title="Open (choose a .nd.html file)">Open</button>
+    <button type="button" data-cmd="save" aria-label="Save file" title="Save (Ctrl+S)">Save</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" data-cmd="strong" aria-label="Bold">B</button>
-    <button type="button" data-cmd="em" aria-label="Italic">I</button>
-    <button type="button" data-cmd="u" aria-label="Underline">U</button>
-    <button type="button" data-cmd="s" aria-label="Strikethrough">S</button>
-    <button type="button" data-cmd="code" aria-label="Inline code">&lt;&gt;</button>
-    <button type="button" data-cmd="mark" aria-label="Highlight">==</button>
-    <button type="button" data-cmd="a" aria-label="Link">Link</button>
+    <button type="button" data-cmd="strong" aria-label="Bold" title="Bold (Ctrl+B)">B</button>
+    <button type="button" data-cmd="em" aria-label="Italic" title="Italic (Ctrl+I)">I</button>
+    <button type="button" data-cmd="u" aria-label="Underline" title="Underline (Ctrl+U)">U</button>
+    <button type="button" data-cmd="s" aria-label="Strikethrough" title="Strikethrough">S</button>
+    <button type="button" data-cmd="code" aria-label="Inline code" title="Inline code">&lt;&gt;</button>
+    <button type="button" data-cmd="mark" aria-label="Highlight" title="Highlight">==</button>
+    <button type="button" data-cmd="a" aria-label="Link" title="Link (Ctrl+K)">Link</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" data-cmd="h1" aria-label="Heading 1">H1</button>
-    <button type="button" data-cmd="h2" aria-label="Heading 2">H2</button>
-    <button type="button" data-cmd="h3" aria-label="Heading 3">H3</button>
-    <button type="button" data-cmd="ul" aria-label="Bullet list">UL</button>
-    <button type="button" data-cmd="ol" aria-label="Numbered list">OL</button>
-    <button type="button" data-cmd="blockquote" aria-label="Block quote">Quote</button>
-    <button type="button" data-cmd="pre" aria-label="Code block">Code</button>
-    <button type="button" data-cmd="hr" aria-label="Horizontal rule">Rule</button>
-    <button type="button" data-cmd="img" aria-label="Insert image">Image</button>
+    <button type="button" data-cmd="h1" aria-label="Heading 1" title="Heading 1 (Alt+1)">H1</button>
+    <button type="button" data-cmd="h2" aria-label="Heading 2" title="Heading 2 (Alt+2)">H2</button>
+    <button type="button" data-cmd="h3" aria-label="Heading 3" title="Heading 3 (Alt+3)">H3</button>
+    <button type="button" data-cmd="ul" aria-label="Bullet list" title="Bullet list (Ctrl+Shift+8)">UL</button>
+    <button type="button" data-cmd="ol" aria-label="Numbered list" title="Numbered list (Ctrl+Shift+7)">OL</button>
+    <button type="button" data-cmd="blockquote" aria-label="Block quote" title="Block quote">Quote</button>
+    <button type="button" data-cmd="pre" aria-label="Code block" title="Code block">Code</button>
+    <button type="button" data-cmd="hr" aria-label="Horizontal rule" title="Horizontal rule">Rule</button>
+    <button type="button" data-cmd="img" aria-label="Insert image" title="Insert image">Image</button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" data-cmd="comment" aria-label="Comment on selection">Comment</button>
-    <button type="button" data-cmd="suggest" aria-label="Suggest changes" aria-pressed="false">Suggest</button>
-    <button type="button" data-cmd="accept" aria-label="Accept changes in block">Accept</button>
-    <button type="button" data-cmd="reject" aria-label="Reject changes in block">Reject</button>
+    <button type="button" data-cmd="comment" aria-label="Comment on selection" title="Comment on selection (Alt+M)">Comment</button>
+    <button type="button" data-cmd="suggest" aria-label="Suggest changes" aria-pressed="false" title="Suggest changes (tracked &lt;ins&gt;/&lt;del&gt;)">Suggest</button>
+    <button type="button" data-cmd="accept" aria-label="Accept changes in block" title="Accept suggested changes in this block">Accept</button>
+    <button type="button" data-cmd="reject" aria-label="Reject changes in block" title="Reject suggested changes in this block">Reject</button>
     <span class="sep" aria-hidden="true"></span>
     <label class="switch"><input type="checkbox" id="embed" checked> embed images</label>
   </div>
@@ -122,8 +149,9 @@ p:empty, h1:empty, h2:empty, h3:empty, h4:empty, h5:empty, h6:empty, li:empty {
 
   <div id="statusbar">
     <span id="st-dirty" data-dirty="false">saved</span>
-    <span id="st-state">no file open</span>
+    <span id="st-state" aria-live="polite">no file open</span>
     <span id="st-blocks">0 blocks</span>
+    <span id="st-words">0 words</span>
     <span id="st-sel">body</span>
     <span id="st-comments">0 comments</span>
     <button type="button" data-cmd="copy-cli" aria-label="Copy the neodoc command">Copy CLI</button>
@@ -223,6 +251,11 @@ const ATTRS = {
   html: new Set(['data-neodoc']),
 };
 
+/** Elements that hold inline flow, where an HTML comment must not force a line
+ *  break: both the whitespace model and the serializer decide with this one set
+ *  (SPEC §4.1, §4.4). */
+const INLINE_FLOW = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figcaption', 'li', 'td', 'th']);
+
 /** Is `name` part of the vocabulary for `elName`? This is the closed set the
  *  editor keeps from *paste*; `fmt` keeps unknown attributes too (see below). */
 function isAttrAllowed(elName, name) {
@@ -264,9 +297,6 @@ function el(name, attrs = {}, children = []) {
 function txt(text) {
   return { type: 'text', text };
 }
-function cmt(text) {
-  return { type: 'comment', text };
-}
 
 
 const isEl = (n, name) => n.type === 'element' && (name === undefined || n.name === name);
@@ -299,29 +329,41 @@ function* descendants(node) {
   }
 }
 
-/** Round-trippable selector for `node` under `root`, e.g. `body > p:nth-of-type(1)`. */
-/** Ids that occur more than once: `#id` does not address one node for those. */
-function duplicateIds(root) {
-  const seen = new Set();
-  const dupes = new Set();
-  for (const node of descendants(root)) {
-    const id = node.type === 'element' && node.attrs && node.attrs.id;
-    if (!id) continue;
-    if (seen.has(id)) dupes.add(id);
-    else seen.add(id);
-  }
-  return dupes;
-}
 
 /** Is this id usable as `#id` in a selector: one node, and a plain identifier? */
 const idIsAddressable = (id) => /^[A-Za-z_][-\w]*$/.test(id);
 
-function pathOf(root, target) {
+/** Parent links and duplicated ids from one walk. `pathOf` alone re-walks the
+ *  whole tree per level of the path, and every caller that paths a list of nodes
+ *  (`get --json`, `note ls`) would multiply that by its hits: build one index
+ *  per tree instead — nothing memoizes it, because the tree may be mutated
+ *  between two paths within one command. */
+function treeIndex(root) {
+  const parents = new Map();
+  const seen = new Set();
+  const dupes = new Set();
+  const visit = (node, parent) => {
+    if (parent) parents.set(node, parent);
+    const id = node.type === 'element' && node.attrs && node.attrs.id;
+    if (id) {
+      if (seen.has(id)) dupes.add(id);
+      else seen.add(id);
+    }
+    for (const c of node.children || []) visit(c, node);
+  };
+  visit(root, null);
+  return {
+    dupes,
+    parentOf: (node) => parents.get(node) ?? null,
+    pathOf: (target) => pathWith(root, target, parents, dupes),
+  };
+}
+
+function pathWith(root, target, parents, dupes) {
   const parts = [];
-  const dupes = duplicateIds(root);
   let node = target;
   while (node && node !== root) {
-    const parent = (root.children || []).includes(node) ? root : parentOf(root, node);
+    const parent = parents.get(node);
     if (!parent) break;
     const sameTag = (parent.children || []).filter((c) => isEl(c) && c.name === node.name);
     let seg = node.name;
@@ -338,12 +380,17 @@ function pathOf(root, target) {
   return parts.join(' > ');
 }
 
+/** Round-trippable selector for `node` under `root`, e.g. `body > p:nth-of-type(1)`. */
+function pathOf(root, target) {
+  return treeIndex(root).pathOf(target);
+}
+
 function parentOf(root, target) {
   for (const d of descendants(root)) if ((d.children || []).includes(target)) return d;
   return null;
 }
 
-__mods["src/tree"] = {VOID, INLINE, HEADINGS, BLOCK, VOCAB, GLOBAL_ATTRS, HEAD_ONLY, HEAD_MOVED, isExecutableUrl, isScriptUrl, ATTR_VALUES, ATTRS, isAttrAllowed, DROP_ATTRS, isDroppedAttr, RENAMES, hasBlockChild, isEmptyInline, el, txt, cmt, isEl, textOf, walk, descendants, pathOf, parentOf};
+__mods["src/tree"] = {VOID, INLINE, HEADINGS, BLOCK, VOCAB, GLOBAL_ATTRS, HEAD_ONLY, HEAD_MOVED, isExecutableUrl, isScriptUrl, ATTR_VALUES, ATTRS, INLINE_FLOW, isAttrAllowed, DROP_ATTRS, isDroppedAttr, RENAMES, hasBlockChild, isEmptyInline, el, txt, isEl, textOf, walk, descendants, treeIndex, pathOf, parentOf};
 })();
 
 await (async function () {
@@ -2528,6 +2575,19 @@ function tables() {
   for (const name of LEGACY_DATA.split(',')) bare.set(name, named.get(name));
 }
 
+// HTML5 remaps the C1 controls (0x80–0x9F) to Windows-1252 before emitting: a
+// browser shows `—` for `&#151;`, so writing the raw code point would put an
+// invisible character in the file where the author saw a dash. Five of them have
+// no mapping and keep their code points.
+const C1 = new Map([
+  [0x80, 0x20ac], [0x82, 0x201a], [0x83, 0x0192], [0x84, 0x201e], [0x85, 0x2026],
+  [0x86, 0x2020], [0x87, 0x2021], [0x88, 0x02c6], [0x89, 0x2030], [0x8a, 0x0160],
+  [0x8b, 0x2039], [0x8c, 0x0152], [0x8e, 0x017d], [0x91, 0x2018], [0x92, 0x2019],
+  [0x93, 0x201c], [0x94, 0x201d], [0x95, 0x2022], [0x96, 0x2013], [0x97, 0x2014],
+  [0x98, 0x02dc], [0x99, 0x2122], [0x9a, 0x0161], [0x9b, 0x203a], [0x9c, 0x0153],
+  [0x9e, 0x017e], [0x9f, 0x0178],
+]);
+
 function numeric(body) {
   const hex = body[1] === 'x' || body[1] === 'X';
   const cp = parseInt(hex ? body.slice(2) : body.slice(1), hex ? 16 : 10);
@@ -2535,16 +2595,23 @@ function numeric(body) {
   // surrogate would also reach the file as invalid UTF-8, so there is no option
   // to keep it.
   if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\uFFFD';
-  return String.fromCodePoint(cp);
+  return String.fromCodePoint(C1.get(cp) ?? cp);
 }
 
-function decodeEntities(s) {
+function decodeEntities(s, opts = {}) {
   if (!s.includes('&')) return s;
-  return s.replace(REFERENCE, (match, body, semi) => {
+  const attribute = !!opts.attribute;
+  return s.replace(REFERENCE, (match, body, semi, offset, whole) => {
     if (body[0] === '#') return numeric(body);
     tables();
     const hit = semi ? named.get(body) : bare.get(body);
-    return hit === undefined ? match : hit;
+    if (hit === undefined) return match;
+    // In an attribute value a semicolon-less legacy reference followed by `=` or
+    // an alphanumeric is left alone (HTML5): `?a=1&not=2&copy=2024` is a query
+    // string, not `?a=1¬=2©=2024`.
+    const after = whole[offset + match.length];
+    if (!semi && attribute && after !== undefined && /[=\w]/.test(after)) return match;
+    return hit;
   });
 }
 
@@ -2608,12 +2675,15 @@ const IMPLIED_END = {
 
 // Sticky (`y`) scanners: one regex exec per token instead of a per-character
 // predicate test plus string concatenation. `lastIndex` is set before each use.
-const TAGNAME_RE = /[a-zA-Z0-9:_.-]+/y;
+// A tag name must start with an ASCII letter (HTML5 tag-open state): `<2`, `<3`
+// and `<-x` are prose, not markup — reading them as tags corrupts the text and
+// never converges across passes.
+const TAGNAME_RE = /[a-zA-Z][a-zA-Z0-9:_.-]*/y;
 const SPACE_RE = /\s+/y;
 const ATTRNAME_RE = /[^\s=>/]+/y;
 const UNQUOTED_RE = /[^\s>]*/y;
 const ENDTAG_RE = /<\/([a-zA-Z][^\s>]*)\s*>/y;
-const DOCTYPE_RE = /<!doctype/i;
+const DOCTYPE_RE = /<!doctype/iy;
 
 function scan(re, src, at) {
   re.lastIndex = at;
@@ -2630,6 +2700,7 @@ function readTag(src, i) {
   const attrs = {};
   let selfClosing = false;
   let stray = false;
+  let unterminated = false;
   const n = src.length;
   while (j < n) {
     const ws = scan(SPACE_RE, src, j);
@@ -2666,6 +2737,7 @@ function readTag(src, i) {
       const q = src[j];
       if (q === '"' || q === "'") {
         const endQ = src.indexOf(q, j + 1);
+        if (endQ === -1) unterminated = true;
         av = src.slice(j + 1, endQ === -1 ? n : endQ);
         j = endQ === -1 ? n : endQ + 1;
       } else {
@@ -2674,9 +2746,12 @@ function readTag(src, i) {
         j += av.length;
       }
     }
-    attrs[an.toLowerCase()] = decodeEntities(av);
+    // HTML keeps the first occurrence of a duplicate attribute; the last would
+    // let a second `id=` overwrite the one the document was written with.
+    const key = an.toLowerCase();
+    if (!(key in attrs)) attrs[key] = decodeEntities(av, { attribute: true });
   }
-  return { name, attrs, selfClosing, stray, end: j };
+  return { name, attrs, selfClosing, stray, unterminated, end: j };
 }
 
 function findCloseTag(src, lower, name, from) {
@@ -2708,7 +2783,9 @@ function parse(src) {
 
   const addText = (target, raw, pos, mode) => {
     if (!raw) return;
-    const node = { type: 'text', text: decodeEntities(raw), pos };
+    // Raw text (script/style) is passed through untouched (SPEC §4.6): its
+    // entities are code, not characters.
+    const node = { type: 'text', text: mode === 'raw' ? raw : decodeEntities(raw), pos };
     if (mode) node.mode = mode;
     target.children.push(node);
   };
@@ -2732,14 +2809,21 @@ function parse(src) {
     i = lt;
 
     if (src.startsWith('<!--', i)) {
-      const end = src.indexOf('-->', i + 4);
+      // `<!-->` and `<!--->` are complete (abruptly closed) comments, and `--!>`
+      // closes one too: none contains `-->`, so without these the rest of the
+      // document would become comment text and `fmt -w` would delete it.
+      if (src.startsWith('<!-->', i)) { parent().children.push({ type: 'comment', text: '', pos: i }); i += 5; continue; }
+      if (src.startsWith('<!--->', i)) { parent().children.push({ type: 'comment', text: '', pos: i }); i += 6; continue; }
+      let end = src.indexOf('-->', i + 4);
+      const bang = src.indexOf('--!>', i + 4);
+      if (bang !== -1 && (end === -1 || bang < end)) end = bang;
       const body = src.slice(i + 4, end === -1 ? n : end);
       parent().children.push({ type: 'comment', text: body, pos: i });
       if (end === -1) { err('unterminated comment', i); break; }
-      i = end + 3;
+      i = end + (src.startsWith('--!>', end) ? 4 : 3);
       continue;
     }
-    if (DOCTYPE_RE.test(src.slice(i, i + 12))) {
+    if (scan(DOCTYPE_RE, src, i)) {
       const end = src.indexOf('>', i);
       parent().children.push({ type: 'doctype', text: 'doctype html', pos: i });
       i = end === -1 ? n : end + 1;
@@ -2755,8 +2839,9 @@ function parse(src) {
       const m = scan(ENDTAG_RE, src, i);
       if (!m) { err('malformed end tag', i); pushText('<', i); i++; continue; }
       const name = m[1].toLowerCase();
-      if (dropped.length && dropped[dropped.length - 1] === name) {
-        dropped.pop(); // the end tag of a start tag that was dropped for depth
+      const d = dropped.lastIndexOf(name);
+      if (d !== -1) {
+        dropped.length = d; // the end tag of a start tag dropped for depth
         i += m[0].length;
         continue;
       }
@@ -2774,6 +2859,7 @@ function parse(src) {
     const t = readTag(src, i);
     if (!t.name) { err('malformed tag', i); pushText('<', i); i++; continue; }
     if (t.stray) err('malformed attribute dropped', i);
+    if (t.unterminated) err(`unterminated attribute value in <${t.name}>`, i);
     if (depth >= MAX_DEPTH) {
       // Record the name so its own end tag closes nothing, and keep the content. One
       // finding for the cap, not one per tag: 5 000 nested sections said it 4 488 times.
@@ -2795,7 +2881,9 @@ function parse(src) {
       else { i = src.indexOf('>', close); i = i === -1 ? n : i + 1; }
       continue;
     }
-    if (!VOID.has(t.name) && !t.selfClosing) {
+    // Only a void element is closed by `/>`; on anything else a browser ignores
+    // the slash, so honouring it moved following content out of the element.
+    if (!VOID.has(t.name)) {
       if (!SCAFFOLD.has(t.name)) depth += 1;
       stack.push(node);
     }
@@ -2804,11 +2892,8 @@ function parse(src) {
   return { root, errors };
 }
 
-function parseToTree(src) {
-  return parse(src).root;
-}
 
-__mods["src/parse"] = {parse, parseToTree};
+__mods["src/parse"] = {parse};
 })();
 
 await (async function () {
@@ -2834,6 +2919,7 @@ h1 { font-size: 2rem; } h2 { font-size: 1.5rem; } h3 { font-size: 1.2rem; }
 h1:first-child, h2:first-child { margin-top: 0; }
 p, ul, ol, blockquote, table, figure, pre { margin: 0 0 1em; }
 a { color: var(--accent); }
+a:hover { text-decoration: underline; }
 code, kbd { font: 0.92em/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   background: var(--code); padding: 0.1em 0.3em; border-radius: 3px; }
 pre { background: var(--code); padding: 0.75em 0.9em; border-radius: 6px; overflow-x: auto; }
@@ -2844,7 +2930,10 @@ li[data-checked] { list-style: none; margin-left: -1.2em; }
 li[data-checked]::before { content: "\\2610\\00a0"; }
 li[data-checked="true"] { color: var(--muted); }
 li[data-checked="true"]::before { content: "\\2611\\00a0"; }
-table { border-collapse: collapse; width: 100%; }
+/* A wide table scrolls inside the page instead of overflowing it (the pattern
+ * GitHub's markdown CSS uses); rows and cells keep their table layout. */
+table { display: block; width: max-content; max-width: 100%; overflow-x: auto;
+  border-collapse: collapse; }
 th, td { border: 1px solid var(--border); padding: 0.4em 0.6em; text-align: left; vertical-align: top; }
 th { background: var(--code); font-weight: 650; }
 td[data-align="center"], th[data-align="center"] { text-align: center; }
@@ -2899,7 +2988,7 @@ await (async function () {
 const {parse} = __mods["src/parse"];
 const {THEME_CSS} = __mods["src/theme"];
 const {GENERATOR} = __mods["src/version"];
-const {BLOCK, descendants, HEAD_MOVED, HEAD_ONLY, RENAMES, VOCAB, VOID, hasBlockChild, isDroppedAttr, isEmptyInline} = __mods["src/tree"];
+const {BLOCK, HEAD_MOVED, HEAD_ONLY, INLINE_FLOW, RENAMES, VOCAB, VOID, isDroppedAttr, isEmptyInline} = __mods["src/tree"];
 const {escapeText, escapeAttr} = __mods["src/entities"];
 const INDENT = '  ';
 
@@ -2941,9 +3030,8 @@ function cleanAttrs(name, attrs, warnings) {
   return out;
 }
 
-/** Elements that hold inline flow, where a comment must not force a line break. */
-const INLINE_FLOW = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figcaption', 'li', 'td', 'th']);
-
+/** Elements that hold inline flow live in tree.js now (INLINE_FLOW): both the
+ * whitespace model below and the serializer's inline check ask the same set. */
 const INLINE_MERGEABLE = new Set(['strong', 'em', 's', 'u', 'del', 'ins', 'mark', 'code', 'sub', 'sup']);
 
 function normalizeElement(node, warnings) {
@@ -2985,10 +3073,12 @@ function normalizeChildren(children, parentName, warnings) {
         mapped.push({ type: 'text', text: child.text });
       }
     } else {
-      mapped.push({ ...child, text: trimModel(String(child.text ?? '').replace(/--+/g, '-')) });
+      const text = String(child.text ?? '').replace(/--+/g, '-');
+      if (text !== String(child.text ?? '')) warnings.push('rewrote "--" in a comment');
+      mapped.push({ ...child, text: trimModel(text) });
     }
   }
-  return fixWhitespace(mapped);
+  return fixWhitespace(mapped, parentName);
 }
 
 /**
@@ -3002,9 +3092,11 @@ function stripRawBlank(text) {
 
 /** Whitespace model, docs/SPEC.md §4.4. Mutates its own children in place: every
  *  node reaching this function was created by normalizeChildren, so no caller
- *  holds a reference to the text it replaces. */
-function fixWhitespace(children) {
-  const block = hasBlockChild(children);
+ *  holds a reference to the text it replaces. A comment breaks the line only in
+ *  a parent that is not inline flow (`body`, `div`, a bare `li` wrapper):
+ *  trimming around an inline comment deleted the spaces a reader saw. */
+function fixWhitespace(children, parentName) {
+  const block = children.some((c) => (c.type === 'comment' ? !INLINE_FLOW.has(parentName) : c.type === 'element' && BLOCK.has(c.name)));
   // Two text nodes with nothing between them are one run of text, whatever markup
   // separated them: a stray end tag produces no node at all, and an empty inline
   // element was removed above. Without this the model sees half a run on each side
@@ -3138,9 +3230,10 @@ function normalizeDocument(root, warnings = [], opts = {}) {
     && VOCAB.has(RENAMES[c.name] || String(c.name).toLowerCase())
     && !HEAD_ONLY.has(RENAMES[c.name] || String(c.name).toLowerCase());
   const headContent = headKids.filter(isContent);
+  const gone = new Set([...headContent, ...headText]);
   for (const c of headContent) warnings.push(`moved <${RENAMES[c.name] || c.name}> out of <head>`);
   const head = normalizeHead(
-    normalizeChildren(headKids.filter((c) => !headContent.includes(c) && !headText.includes(c)), 'head', warnings), warnings, opts,
+    normalizeChildren(headKids.filter((c) => !gone.has(c)), 'head', warnings), warnings, opts,
   );
   const body = {
     type: 'element',
@@ -3622,7 +3715,6 @@ function hit(node, idx) {
  */
 function queryAll(root, selectorText) {
   const sel = selectorText && selectorText.groups ? selectorText : parseSelector(selectorText);
-  if (!sel || !sel.groups) throw new Error('selector must be a string or parseSelector() result');
   const idx = buildIndex(root);
   const out = [];
   if (isBareBody(sel)) {
@@ -3645,7 +3737,16 @@ function queryAll(root, selectorText) {
 
 /** The first match in document order, or `null`. */
 function query(root, selectorText) {
-  return queryAll(root, selectorText)[0] || null;
+  const sel = selectorText && selectorText.groups ? selectorText : parseSelector(selectorText);
+  if (isBareBody(sel)) return queryAll(root, sel)[0] || null;
+  const idx = buildIndex(root);
+  for (const node of descendants(root)) {
+    if (!isEl(node)) continue;
+    for (const parts of sel.groups) {
+      if (matchesComplex(node, idx, parts, parts.length - 1)) return hit(node, idx);
+    }
+  }
+  return null;
 }
 
 /** Round-trippable selector for `node` — the same string `pathOf` builds. */
@@ -3906,6 +4007,11 @@ function tableMd(node, ctx) {
   const tbody = kidsOf(node).find((c) => isEl(c, 'tbody'));
   const headRows = thead ? kidsOf(thead).filter((c) => isEl(c, 'tr')) : [];
   const bodyRows = (tbody ? kidsOf(tbody) : kidsOf(node)).filter((c) => isEl(c, 'tr'));
+  // A stray row outside the `<tbody>` (or a second tbody/thead) has no slot in a
+  // pipe table: converting the rest would silently drop it, so the whole table
+  // goes out as raw HTML (SPEC §8: never silently dropped).
+  const groups = (tag) => kidsOf(node).filter((c) => isEl(c, tag)).length;
+  if (tbody && (kidsOf(node).some((c) => isEl(c, 'tr')) || groups('tbody') > 1 || groups('thead') > 1)) return rawHtml(node);
   const all = [...headRows, ...bodyRows];
   // A pipe table is a header row plus a delimiter row plus body rows: anything
   // else (no `<thead>`, ragged rows, spanning cells) goes out as raw HTML.
@@ -3970,7 +4076,10 @@ function asideMd(node, ctx) {
   if (note && NOTE_TO_ALERT[note] && onlyAttrs(node, NOTE_ATTRS)) {
     return quoteMd(`[!${NOTE_TO_ALERT[note]}]\n\n${sequenceMd(kidsOf(node), ctx)}`);
   }
-  if (ctx.comments !== 'html') return null; // critic → anchored tail, drop → gone
+  // Only a comment thread is dropped or relocated by --comments=critic|drop; a
+  // note aside, or an unknown one, is content and goes out as raw HTML either
+  // way — losing it would break the round trip (SPEC §10).
+  if (attrsOf(node)['data-thread'] && ctx.comments !== 'html') return null;
   return rawHtml(node);
 }
 
@@ -3993,7 +4102,6 @@ function blockMd(node, ctx) {
     case 'figure': return figureMd(node, ctx);
     case 'section': return hasAttrs(node) ? rawHtml(node) : sequenceMd(kidsOf(node), ctx);
     case 'aside': return asideMd(node, ctx);
-    case 'img': return imgMd(node);
     default: return rawHtml(node);
   }
 }
@@ -4204,7 +4312,10 @@ function readQuote(lines, i, ctx) {
   }
   const alert = RE_ALERT.exec(inner[0] || '');
   if (alert) {
-    const note = ALERT_TO_NOTE[alert[1].toUpperCase()];
+    const kind = alert[1].toUpperCase();
+    // GFM has five alerts, the vocabulary four notes: say which one moved.
+    if (kind === 'IMPORTANT') warn(ctx, '[!IMPORTANT] has no neodoc note type; kept as info');
+    const note = ALERT_TO_NOTE[kind];
     const body = parseBlocks(inner.slice(1), ctx);
     return { html: body ? `<aside data-note="${note}">\n${body}\n</aside>` : `<aside data-note="${note}"></aside>`, i };
   }
@@ -4369,7 +4480,7 @@ function readDest(src, i) {
   } else {
     let depth = 0;
     const start = j;
-    while (j < src.length && (depth > 0 || (src[j] !== ')' && (depth > 0 || !/\s/.test(src[j]))))) {
+    while (j < src.length && (depth > 0 || (src[j] !== ')' && !/\s/.test(src[j])))) {
       if (src[j] === '\\') j++;
       else if (src[j] === '(') depth++;
       else if (src[j] === ')') depth--;
@@ -4584,17 +4695,12 @@ await (async function () {
 // ponytail: a quote must sit inside a single text node — matching does not span
 // inline markup; upgrade when someone quotes across `<strong>` boundaries.
 
-const {descendants, el, hasBlockChild, isEl, pathOf, textOf, txt, walk} = __mods["src/tree"];
+const {descendants, el, hasBlockChild, isEl, textOf, treeIndex, txt, walk} = __mods["src/tree"];
 const {query, queryAll} = __mods["src/select"];
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
 
-function parentsOf(root) {
-  const map = new Map();
-  walk(root, (node) => {
-    for (const child of node.children || []) map.set(child, node);
-  });
-  return map;
-}
+/** One shared walk: parent links and duplicate ids (see treeIndex). */
+const parentsOf = (root) => treeIndex(root);
 
 /** Smallest `c<n>` not used by any `data-c` or `data-thread` in the document. */
 function newId(tree) {
@@ -4659,12 +4765,12 @@ function wrapQuote(block, quote, id) {
 }
 
 /** Where the thread goes: after the block, or after its enclosing section/aside. */
-function threadSlot(block, parents) {
+function threadSlot(block, ix) {
   let node = block;
-  let parent = parents.get(node);
+  let parent = ix.parentOf(node);
   while (parent && (isEl(parent, 'section') || isEl(parent, 'aside'))) {
     node = parent;
-    parent = parents.get(node);
+    parent = ix.parentOf(node);
   }
   if (!parent || !parent.children) {
     throw new Error('cannot place comment thread: selected block has no parent');
@@ -4681,11 +4787,11 @@ function threadSlot(block, parents) {
  */
 function addComment(tree, { body, selector, quote, text, author, at } = {}) {
   if (!body || !selector) throw new Error('addComment needs { body, selector }');
-  const parents = parentsOf(tree);
+  const ix = parentsOf(tree);
   const found = query(body, selector);
   if (!found || !isEl(found.node)) throw new Error(`selector matched no element: ${selector}`);
   const block = found.node;
-  for (let node = block; node; node = parents.get(node)) {
+  for (let node = block; node; node = ix.parentOf(node)) {
     if (isEl(node, 'head')) throw new Error(`cannot anchor a comment inside <head>: ${selector}`);
   }
   const id = newId(tree);
@@ -4702,21 +4808,31 @@ function addComment(tree, { body, selector, quote, text, author, at } = {}) {
     mark = el('mark', { 'data-c': id }, block.children || []);
     block.children = [mark];
   }
-  const { parent: slotParent, node: slotNode } = threadSlot(block, parents);
+  const { parent: slotParent, node: slotNode } = threadSlot(block, ix);
   const thread = el('aside', { 'data-thread': id, 'data-state': 'open' }, [replyP(text, author, at)]);
   slotParent.children.splice(slotParent.children.indexOf(slotNode) + 1, 0, thread);
-  return { id, anchor: mark, threadPath: pathOf(tree, thread) };
+  return { id, anchor: mark, threadPath: treeIndex(tree).pathOf(thread) };
 }
 
 /** Every `<aside data-thread>` in document order. `data-state` missing = `open`. */
 function listComments(tree) {
+  // One walk builds the id→mark map, one the parent links: a per-thread
+  // `findMark` or `pathOf` would rescan the whole tree for every comment
+  // (SPEC §9 scale: thousands of blocks).
+  const marks = new Map();
+  walk(tree, (node) => {
+    if (isEl(node, 'mark') && has(node.attrs, 'data-c') && !marks.has(node.attrs['data-c'])) {
+      marks.set(node.attrs['data-c'], node);
+    }
+  });
+  const ix = treeIndex(tree);
   const out = [];
   walk(tree, (node) => {
     if (!isEl(node, 'aside') || !has(node.attrs, 'data-thread')) return;
     const id = node.attrs['data-thread'];
     const paragraphs = (node.children || []).filter((c) => isEl(c, 'p'));
     const first = paragraphs[0];
-    const mark = findMark(tree, id);
+    const mark = marks.get(id) ?? null;
     out.push({
       id,
       state: node.attrs['data-state'] || 'open',
@@ -4724,7 +4840,7 @@ function listComments(tree) {
       at: first ? first.attrs['data-at'] : undefined,
       text: first ? textOf(first) : '',
       anchorText: mark ? textOf(mark) : '',
-      path: pathOf(tree, node),
+      path: ix.pathOf(node),
       replies: paragraphs.slice(1).map((p) => ({
         author: p.attrs['data-author'],
         at: p.attrs['data-at'],
@@ -4754,7 +4870,7 @@ function replyToComment(tree, id, { text, author, at } = {}) {
 
 /** Drop every `<mark data-c=id>` (unwrapping its children) and the thread. */
 function removeComment(tree, id) {
-  const parents = parentsOf(tree);
+  const parentOf = parentsOf(tree).parentOf;
   const marks = [];
   const threads = [];
   walk(tree, (node) => {
@@ -4762,12 +4878,12 @@ function removeComment(tree, id) {
     else if (isEl(node, 'aside') && node.attrs['data-thread'] === id) threads.push(node);
   });
   for (const mark of marks) {
-    const parent = parents.get(mark);
+    const parent = parentOf(mark);
     if (!parent || !parent.children) continue;
     parent.children.splice(parent.children.indexOf(mark), 1, ...(mark.children || []));
   }
   for (const thread of threads) {
-    const parent = parents.get(thread);
+    const parent = parentOf(thread);
     if (parent && parent.children) parent.children.splice(parent.children.indexOf(thread), 1);
   }
   return { marks: marks.length, threads: threads.length };
@@ -4853,7 +4969,7 @@ await (async function () {
 
 const {format, formatFragment, serialize} = __mods["src/format"];
 const {parse} = __mods["src/parse"];
-const {RENAMES, VOCAB, isAttrAllowed, isExecutableUrl} = __mods["src/tree"];
+const {INLINE, RENAMES, VOCAB, isAttrAllowed, isExecutableUrl} = __mods["src/tree"];
 const {query} = __mods["src/select"];
 const {fromMarkdown} = __mods["src/markdown"];
 const {addComment, listComments, resolveComment, replyToComment, acceptChanges, rejectChanges,} = __mods["src/comments"];
@@ -4919,7 +5035,7 @@ function unsafeHeadElements(root) {
 
 const state = {
   name: 'untitled.nd.html', mode: 'inline', dirty: false, handle: null, suggest: false,
-  embed: true, undo: [], savedText: '', mtime: 0,
+  embed: true, undo: [], redo: [], savedText: '', mtime: 0,
 };
 
 // An entry is a copy of the whole document, so the history is bounded by bytes.
@@ -5148,6 +5264,8 @@ function snapshot(text) {
   lastSnapshotAt = Date.now();
   if (state.undo[state.undo.length - 1] === current) return;
   state.undo.push(current);
+  // New history ends the redo branch: forward is only what undo just put aside.
+  state.redo.length = 0;
   let bytes = state.undo.reduce((n, t) => n + t.length, 0);
   while (state.undo.length > 1 && bytes > UNDO_BYTES) bytes -= state.undo.shift().length;
 }
@@ -5168,13 +5286,29 @@ function undo() {
   while (text !== undefined && text === here) text = state.undo.pop();
   if (text === undefined) { status('nothing to undo'); return; }
   const keep = caretMark();
+  // The state being left is what redo comes back to.
+  state.redo.push(here);
   const { text: canonical } = format(text, { style: modeOfText(text) });
   applyDocument(canonical);
   // Undoing back to what was saved is not "unsaved".
   state.dirty = canonical !== state.savedText;
   refresh();
   restoreCaret(keep);
-  status(`undone — ${state.undo.length ? `${state.undo.length} more step(s)` : `dirty: ${state.dirty}`}`);
+  status(`undone — ${state.undo.length ? `${state.undo.length} more step(s)` : 'beginning'}`);
+}
+
+/** Step forward again through what undo put aside. */
+function redo() {
+  const text = state.redo.pop();
+  if (text === undefined) { status('nothing to redo'); return; }
+  const keep = caretMark();
+  state.undo.push(documentText());
+  const { text: canonical } = format(text, { style: modeOfText(text) });
+  applyDocument(canonical);
+  state.dirty = canonical !== state.savedText;
+  refresh();
+  restoreCaret(keep);
+  status(`redone — ${state.redo.length ? `${state.redo.length} more step(s)` : 'latest'}`);
 }
 
 /**
@@ -5298,6 +5432,7 @@ async function openText(name, src, handle = null) {
   state.handle = handle;
   state.dirty = false;
   state.undo.length = 0;
+  state.redo.length = 0;
   state.savedText = canonical;
   applyDocument(canonical);
   refreshComments();
@@ -5412,7 +5547,7 @@ function liveSelector(el) {
     // make the printed command edit the wrong element. What this builds
     // (`body > tag#id:nth-of-type(n)`) is always something the selector engine can run,
     // so there is nothing to validate — and validating would parse the document.
-    const unique = n.id && /^[A-Za-z_][-\w]*$/.test(n.id) && document.querySelectorAll(`#${n.id}`).length === 1;
+    const unique = n.id && /^[A-Za-z_][-\w]*$/.test(n.id) && document.getElementById(n.id) === n;
     if (unique) seg += `#${n.id}`;
     else if (sameTag.length > 1) seg += `:nth-of-type(${sameTag.indexOf(n) + 1})`;
     parts.unshift(seg);
@@ -5528,6 +5663,9 @@ function runInlineRule() {
 
 function onInput(e) {
   if (e && e.inputType && !/^insert(Text|CompositionText|FromComposition)$/.test(e.inputType)) return;
+  // Provisional IME text is not a keystroke: rewriting it mid-composition
+  // (a `*` inside a pinyin sequence) corrupts the composition's state.
+  if (e && e.isComposing) return;
   if (state.suggest) return; // suggest mode inserts its own nodes
   runBlockRule();
   runInlineRule();
@@ -5666,9 +5804,9 @@ function ancestorNamed(node, name) {
 // -------------------------------------------------------------------- keyboard
 
 function onEnter(e) {
-  snapshot();
   const r = caretRange();
   if (!r) return;
+  snapshot();
   e.preventDefault();
   const block = blockOf(r.startContainer);
   if (!block) {
@@ -5757,11 +5895,13 @@ function onShiftEnter(e) {
 }
 
 function onBackspace(e) {
-  snapshot();
   const r = caretRange();
   if (!r || !r.collapsed || state.suggest) return;
   const block = blockOf(r.startContainer);
   if (!block || !atBlockStart(r, block)) return;
+  // The guards above are the no-op case (backspace inside text): skipping them
+  // costs a whole-document serialization per keystroke that would be discarded.
+  snapshot();
   const name = block.nodeName.toLowerCase();
   if (name.startsWith('h') || name === 'li' || name === 'p') {
     if (!blockEmpty(block)) return;
@@ -5792,10 +5932,10 @@ function onBackspace(e) {
 }
 
 function onTab(e) {
-  snapshot();
   const r = caretRange();
   const block = r && blockOf(r.startContainer);
   if (!block || block.nodeName !== 'LI') return;
+  snapshot();
   e.preventDefault();
   const list = block.parentNode;
   // A bare `<li>` — a paste can leave one, or a file can hold one — has no list to
@@ -6027,13 +6167,13 @@ function markdownNodes(md) {
   return sanitizedNodes(html);
 }
 function onPaste(e) {
-  snapshot();
   const dt = e.clipboardData;
   if (!dt) return;
   const html = dt.getData('text/html');
   const md = dt.getData('text/markdown');
   const plain = dt.getData('text/plain');
   if (!html && !md && !plain) return;
+  snapshot();
   e.preventDefault();
   if (html) return insertNodes(sanitizedNodes(html));
   if (md) return insertNodes(markdownNodes(md));
@@ -6069,7 +6209,9 @@ function insertNodes(nodes) {
   if (!nodes.length) return;
   const r = caretRange();
   if (!r) return;
-  const hasBlock = nodes.some((n) => n.nodeType === 1 && !['A', 'CODE', 'STRONG', 'EM', 'S', 'U', 'MARK', 'INS', 'DEL', 'SUB', 'SUP', 'IMG', 'BR', 'SPAN'].includes(n.nodeName));
+  // The vocabulary says what is inline (SPEC §3); `span` rides along as the one
+  // non-vocabulary element a paste may carry that must not become a block.
+  const hasBlock = nodes.some((n) => n.nodeType === 1 && !(n.nodeName === 'SPAN' || INLINE.has(n.nodeName.toLowerCase())));
   const block = blockOf(r.startContainer);
   if (!hasBlock || !block) return insertInline(nodes);
   const insideLi = ['UL', 'OL'].includes(block.parentNode.nodeName);
@@ -6253,7 +6395,11 @@ async function openFile() {
         }],
       });
       const file = await handle.getFile();
-      return openText(file.name, await file.text(), handle);
+      // `file.text()` would decode bad bytes as U+FFFD and the next save would
+      // destroy them for good — the same refusal the input path makes.
+      const text = await readDocFile(file);
+      if (text !== null) return openText(file.name, text, handle);
+      return;
     } catch (err) {
       if (err && err.name === 'AbortError') return;
     }
@@ -6270,6 +6416,7 @@ async function openFile() {
  */
 function refresh() {
   $('#st-blocks').textContent = `${blocksInBody().length} blocks`;
+  countWordsSoon();
   const sel = caretRange();
   const block = sel ? blockOf(sel.startContainer) : null;
   const path = block ? liveSelector(block) : 'body';
@@ -6277,6 +6424,18 @@ function refresh() {
   $('#st-cli').textContent = `neodoc get ${state.name} '${path}'`;
   $('#st-dirty').textContent = state.dirty ? 'unsaved' : 'saved';
   $('#st-dirty').dataset.dirty = String(state.dirty);
+}
+
+// Counting words walks the whole document, so it cannot run per keystroke
+// (SPEC §9): it catches up on the same pause the typing history does.
+let wordsTimer = 0;
+function countWordsSoon() {
+  if (wordsTimer) return;
+  wordsTimer = setTimeout(() => {
+    wordsTimer = 0;
+    const text = blocksInBody().map((b) => b.textContent).join(' ');
+    $('#st-words').textContent = `${(text.match(/\S+/g) || []).length} words`;
+  }, 400);
 }
 
 /** The comment sidebar and its count: these need the tree, so only when it can have
@@ -6340,7 +6499,7 @@ document.addEventListener('keydown', (e) => {
     if (CHROME.contains(document.getSelection() && document.getSelection().anchorNode)) return;
     e.preventDefault();
     if (key === 'z' && !e.shiftKey) undo();
-    else status('redo is not available — the editor keeps undo only');
+    else redo();
     return;
   }
   if (e.altKey) {

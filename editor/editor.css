@@ -6,7 +6,8 @@
 
 #chrome { position: fixed; inset: 0; pointer-events: none; z-index: 10; font: 13px system-ui, sans-serif; color: #111; }
 #chrome button, #chrome input, #chrome label { pointer-events: auto; }
-
+/* Keyboard focus must stay visible even though the document's own outline is off. */
+#chrome :focus-visible { outline: 2px solid #7aa7e0; outline-offset: 1px; }
 /* Document content must not hide under the fixed toolbars. */
 @media screen {
   body { padding-top: 3.4rem; padding-bottom: 2.6rem; padding-right: 17rem; }
@@ -65,4 +66,30 @@ body:focus { outline: none; }
    This is CSS only — no placeholder character is ever written to the DOM. */
 p:empty, h1:empty, h2:empty, h3:empty, h4:empty, h5:empty, h6:empty, li:empty {
   min-height: 1.2em;
+}
+
+/* ---- dark chrome: the document already follows the scheme (SPEC §6); the
+   editor's own bars must not stay light around a dark page ---- */
+@media (prefers-color-scheme: dark) {
+  #chrome { color: #e6e6ea; }
+  #toolbar { background: #1f1f23; border-bottom-color: #34343a; }
+  #toolbar button { background: #2a2a30; border-color: #45454d; color: inherit; }
+  #toolbar button:hover { background: #37373f; }
+  #toolbar button[aria-pressed="true"] { background: #1d3a5f; border-color: #4a7ec0; }
+  #toolbar .sep { background: #45454d; }
+  #sidebar { background: #1b1b1f; border-left-color: #34343a; }
+  #sidebar h2 { color: #9a9aa2; }
+  #sidebar li { background: #242429; border-color: #3a3a41; }
+  #sidebar li b { color: #cfcfd6; }
+  #sidebar li blockquote { border-left-color: #3a3a41; color: #9a9aa2; }
+  #statusbar { background: #1f1f23; border-top-color: #34343a; }
+  #statusbar #st-state, #statusbar #st-sel { color: #b6b6be; }
+  #statusbar #st-cli { color: #9a9aa2; }
+  #statusbar #st-dirty[data-dirty="true"] { color: #e08a4f; }
+}
+
+/* ---- print: the chrome is screen furniture, the document is the page ---- */
+@media print {
+  #chrome { display: none; }
+  body { padding: 0 !important; }
 }
