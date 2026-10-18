@@ -124,11 +124,13 @@ content of a dropped element stays in its parent.
    indented **2 spaces** per depth level relative to `<html>`. No blank lines.
    No line is hard-wrapped.
    - A node whose children contain any [block-level element](#3-vocabulary-closed-set)
-     (or an HTML comment) puts each child on its own indented line; otherwise the
-     whole node is emitted on a single line with its inline content. This is one
-     rule, not a list of exceptions: `<p>a <em>b</em></p>` is one line,
-     `<tr><td>a</td><td>b</td></tr>` is three lines, `<ul><li>a</li>…` is
-     multi-line, `<td>a</td>` is one line.
+     puts each child on its own indented line; otherwise the whole node is emitted
+     on a single line with its inline content. An HTML comment counts as a block
+     child — except in a parent that holds inline flow (`p`, `h1`–`h6`,
+     `figcaption`, `li`, `td`, `th`), where it sits inline: `a <!--c--> b` keeps
+     its spaces. This is one rule, not a list of exceptions: `<p>a <em>b</em></p>`
+     is one line, `<tr><td>a</td><td>b</td></tr>` is three lines, `<ul><li>a</li>…`
+     is multi-line, `<td>a</td>` is one line.
 2. **Attribute order** is ascending byte order by attribute name. All ordering and
    comparison in this specification is by UTF-16 code unit, never by locale: the
    canonical bytes of a document MUST NOT depend on the platform, locale, ICU
@@ -145,7 +147,12 @@ content of a dropped element stays in its parent.
    outside the WHATWG list (`&nbsp2;`), a name HTML5 only accepts with its
    semicolon (`&hellip`), and an out-of-range or surrogate numeric reference all
    stay literal text, and an invalid numeric reference becomes U+FFFD, which is
-   what a browser shows for it. Names are case-sensitive.
+   what a browser shows for it. Names are case-sensitive. Two HTML5 details are
+   followed exactly: a semicolon-less legacy reference inside an *attribute
+   value* is left alone when `=` or an alphanumeric follows (`?a=1&not=2` is a
+   query string, not `¬=2`), and numeric references in 0x80–0x9F map to their
+   Windows-1252 characters (`&#151;` is an em dash), because that is what a
+   browser shows for them.
 4. **Whitespace model.**
    - Runs of whitespace (space, tab, LF, CR, FF) collapse to one space. No other
      character is whitespace here: U+00A0 and other spaces keep their meaning.
@@ -184,8 +191,9 @@ content of a dropped element stays in its parent.
 Comment anchor (inline, wraps the commented text; the text stays in place):
 `<mark data-c="c1">text</mark>`
 
-Thread (block, placed immediately after the block it anchors to, else at the end
-of the containing `section`, else end of `body`):
+Thread (block, placed after the block it anchors to — hoisted out of any
+`section`/`aside` that contains it, so a section's content outline never gains
+comment scaffolding; `neodoc note add` and the editor both place it this way):
 
 ```html
 <aside data-thread="c1" data-state="open">
@@ -254,6 +262,7 @@ neodoc reject FILE [SELECTOR]
 neodoc import [FILE.md] [-o OUT]
 neodoc md FILE [-o OUT] [--comments html|critic|drop]
 neodoc docx FILE [-o OUT]
+neodoc diff FILE_A FILE_B [--md] [--json]
 neodoc serve FILE [--port N] [--open]
 neodoc bench FILE [--rounds N]
 neodoc css
@@ -263,7 +272,13 @@ neodoc css
 - `get --json` returns `{path, tag, id, attrs, text, html}` per match and is the
   agent interface. Selectors that match only nodes outside `<body>` are rejected
   by mutating commands.
-- Exit codes: `0` success, `1` lint/`--check` violations or no match, `2` usage error.
+- Exit codes: `0` success, `1` lint/`--check` violations, no match, or `diff`
+  finding a difference, `2` usage error.
+- `diff A B` canonicalizes both sides, aligns their bodies block by block
+  (patience: unique blocks are anchors), and prints git-like hunks whose
+  `@@ -a,c +b,c @@` header counts *blocks*, not lines. `--markdown` renders
+  changed blocks as markdown, `--json` reports `{ok, summary, hunks}`. A
+  `<title>` change is reported above the hunks.
 - Writes are atomic (temp + rename) and leave the file canonical: opening a
   document canonicalizes it first, so a write to an already-canonical file changes
   only the lines the command touched.

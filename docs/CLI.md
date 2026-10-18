@@ -4,8 +4,8 @@ Every command takes a file, most take a CSS selector (SPEC §7). Selectors are
 matched against the whole document, so `body > section:nth-child(2) > p:nth-child(3)`
 works. Mutating commands write in place; add `-o -` (or use `to md -o -`) for stdout.
 
-Exit codes: `0` ok · `1` lint/`--check` violations or nothing matched · `2` usage,
-selector or I/O error.
+Exit codes: `0` ok · `1` lint/`--check` violations, nothing matched, or `diff`
+found a difference · `2` usage, selector or I/O error.
 
 ## Creating and checking
 
@@ -97,6 +97,34 @@ neodoc docx report.nd.html                  # → report.docx (media embedded)
 `--comments`: `html` (default — nothing is lost), `critic`, `drop`.
 `to docx` writes real Word comments and real tracked changes, and inlines images
 from `data:` URIs or paths relative to the document.
+
+## Comparing versions
+
+```bash
+neodoc diff report-v1.nd.html report-v2.nd.html            # block-level, git-like
+neodoc diff report-v1.nd.html report-v2.nd.html --markdown # changed blocks as markdown
+neodoc diff report-v1.nd.html report-v2.nd.html --json     # {ok, summary, hunks}
+```
+
+Both sides are canonicalized first, so a reformat is never a change. Alignment
+is per block (a paragraph that was rewritten pairs with its old self even when
+its neighbours were added or removed); the `@@ -a,c +b,c @@` header counts
+blocks, not lines, and the summary says how many blocks were replaced, added or
+removed. Exit `1` when the documents differ — the `diff(1)` convention.
+
+In git, this is the reader-friendly diff for a whole branch of `.nd.html` files:
+
+```bash
+# .gitattributes
+*.nd.html diff=neodoc
+
+# once per clone
+git config diff.neodoc.textconv "neodoc diff --markdown"
+git config diff.neodoc.cachetextconv true
+```
+
+`git log -p` then shows what the text of each revision *said*, not its markup —
+the thing a binary `.docx` cannot do.
 
 ## Rendering
 

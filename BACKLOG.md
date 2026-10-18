@@ -1,9 +1,56 @@
 # Backlog
 
-Nothing from the adversarial review (2026-10-16) is open. Every finding it produced was
-either fixed in `git log` (CLI/lint contract, markdown round trips, the editor's refusal
-policy and undo stack, docx fidelity, head placement, the nesting cap, the URL policy,
-path addressing, save safety, typing cost) or is listed below as a deliberate choice.
+## The 2026-10-18 round (four-way review + a Hacker News read)
+
+Four reviewers (editor, core pipeline, exporters, CLI/server) went over the whole
+repo with running code, and the HN threads for the closest neighbours (HTML-Notepad,
+Nash, Bento, "best way to version control documents") set the priorities: durability
+above all, then version control, then polish. Everything actionable landed:
+
+- **Eight ways malformed input destroyed content** (parse.js/entities.js): `<2` in
+  prose parsed as a tag (the file grew on every `fmt` pass), `<!-->`/`--!>` swallowed
+  the rest of the document, an unterminated quoted attribute ate it silently, a
+  comment inside inline flow deleted the spaces around it, `&not=2` in a URL decoded
+  to `¬=2`, `&#151;` became an invisible C1 control instead of an em dash,
+  `script`/`style` entities were decoded against SPEC §4.6, and a duplicate
+  attribute kept its last value. All pinned in test/format.test.js.
+- **The exporters lost text silently**: `md --comments=critic|drop` dropped every
+  aside that was not a thread, a table with rows outside its `<tbody>` dropped the
+  rows, docx `figure()` dropped children beyond img/figcaption, and image `alt` never
+  reached the package (now `wp:docPr descr`). A resolved thread and an unanchored
+  thread now *warn* instead of exporting as something they are not.
+- **The agent interface was quadratic**: `pathOf` re-walked the whole tree per path
+  level and per match, so `get '*'` on a 241 KB document took **7.5 s**; with one
+  index per query it is **0.38 s**. `note ls` and `get --json` share the same index.
+- **The CLI contract had drifted**: mutating commands exited 2 on no-match (SPEC §7
+  says 1), "bytes" were UTF-16 code units, a failed atomic write left its temp file
+  behind, `--quiet` was accepted and ignored, and a markdown fragment grafted by
+  `set`/`add` reused the document's existing comment ids.
+- **`neodoc diff A B`** — the HN version-control ask ("git diff is not a pleasant
+  thing for documents"): both sides canonicalized, patience-aligned block by block,
+  git-like hunks whose header counts blocks, `--markdown`/`--json`, exit 1 on
+  difference, plus a `.gitattributes` textconv recipe in docs/CLI.md.
+- **Editor**: redo (Ctrl+Shift+Z/Ctrl+Y), an IME composition guard, the File System
+  Access picker now refuses non-UTF-8 like the input path, the inline-element list
+  derives from the vocabulary, no-op keyboard handlers no longer snapshot per
+  keystroke, word count (debounced), toolbar tooltips, dark-mode + print chrome,
+  focus-visible, `aria-live` status; wide tables scroll instead of overflowing.
+
+Deferred on purpose:
+
+- **Editor find/replace, drag-and-drop block reordering, an insert-table control** —
+  each is a feature with its own e2e cost, not a gap in what exists. Find/replace is
+  the first of these to build.
+- **`fixWhitespace` in-place array reuse** — byte-identical when tried, but no
+  wall-clock win measured; revisit if SPEC §9 budgets tighten.
+- **Section/nested-list/pre-label styling extras** — subjective theme churn; the
+  defaults browsers already provide are fine.
+
+Nothing from the adversarial review (2026-10-16) is open either. Every finding it
+produced was either fixed in `git log` (CLI/lint contract, markdown round trips, the
+editor's refusal policy and undo stack, docx fidelity, head placement, the nesting
+cap, the URL policy, path addressing, save safety, typing cost) or is listed below
+as a deliberate choice.
 
 The last round found three more, all fixed in the commits that follow it:
 

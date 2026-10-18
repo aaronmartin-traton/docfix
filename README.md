@@ -42,6 +42,7 @@ open editor/neodoc-editor.html                         # WYSIWYG edit, no server
 neodoc get report.nd.html 'body > p:nth-child(2)' --json
 neodoc set report.nd.html 'h1' --md '# Introduction'
 neodoc note add report.nd.html 'body > p' --on 'churn figure' --say 'Source?'
+neodoc diff report.nd.html ~/tmp/report-old.nd.html --markdown  # what changed, block by block
 neodoc lint report.nd.html && neodoc md report.nd.html && neodoc docx report.nd.html
 ```
 
