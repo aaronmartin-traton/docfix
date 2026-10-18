@@ -9,7 +9,7 @@
 import { parse } from './parse.js';
 import { THEME_CSS } from './theme.js';
 import { GENERATOR } from './version.js';
-import { BLOCK, descendants, HEAD_MOVED, HEAD_ONLY, RENAMES, VOCAB, VOID, hasBlockChild, isDroppedAttr, isEmptyInline } from './tree.js';
+import { BLOCK, HEAD_MOVED, HEAD_ONLY, INLINE_FLOW, RENAMES, VOCAB, VOID, isDroppedAttr, isEmptyInline } from './tree.js';
 import { escapeText, escapeAttr } from './entities.js';
 
 const INDENT = '  ';
@@ -52,9 +52,8 @@ function cleanAttrs(name, attrs, warnings) {
   return out;
 }
 
-/** Elements that hold inline flow, where a comment must not force a line break. */
-const INLINE_FLOW = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figcaption', 'li', 'td', 'th']);
-
+/** Elements that hold inline flow live in tree.js now (INLINE_FLOW): both the
+ * whitespace model below and the serializer's inline check ask the same set. */
 const INLINE_MERGEABLE = new Set(['strong', 'em', 's', 'u', 'del', 'ins', 'mark', 'code', 'sub', 'sup']);
 
 function normalizeElement(node, warnings) {
@@ -96,10 +95,12 @@ function normalizeChildren(children, parentName, warnings) {
         mapped.push({ type: 'text', text: child.text });
       }
     } else {
-      mapped.push({ ...child, text: trimModel(String(child.text ?? '').replace(/--+/g, '-')) });
+      const text = String(child.text ?? '').replace(/--+/g, '-');
+      if (text !== String(child.text ?? '')) warnings.push('rewrote "--" in a comment');
+      mapped.push({ ...child, text: trimModel(text) });
     }
   }
-  return fixWhitespace(mapped);
+  return fixWhitespace(mapped, parentName);
 }
 
 /**
@@ -113,9 +114,11 @@ function stripRawBlank(text) {
 
 /** Whitespace model, docs/SPEC.md §4.4. Mutates its own children in place: every
  *  node reaching this function was created by normalizeChildren, so no caller
- *  holds a reference to the text it replaces. */
-function fixWhitespace(children) {
-  const block = hasBlockChild(children);
+ *  holds a reference to the text it replaces. A comment breaks the line only in
+ *  a parent that is not inline flow (`body`, `div`, a bare `li` wrapper):
+ *  trimming around an inline comment deleted the spaces a reader saw. */
+function fixWhitespace(children, parentName) {
+  const block = children.some((c) => (c.type === 'comment' ? !INLINE_FLOW.has(parentName) : c.type === 'element' && BLOCK.has(c.name)));
   // Two text nodes with nothing between them are one run of text, whatever markup
   // separated them: a stray end tag produces no node at all, and an empty inline
   // element was removed above. Without this the model sees half a run on each side
@@ -249,9 +252,10 @@ export function normalizeDocument(root, warnings = [], opts = {}) {
     && VOCAB.has(RENAMES[c.name] || String(c.name).toLowerCase())
     && !HEAD_ONLY.has(RENAMES[c.name] || String(c.name).toLowerCase());
   const headContent = headKids.filter(isContent);
+  const gone = new Set([...headContent, ...headText]);
   for (const c of headContent) warnings.push(`moved <${RENAMES[c.name] || c.name}> out of <head>`);
   const head = normalizeHead(
-    normalizeChildren(headKids.filter((c) => !headContent.includes(c) && !headText.includes(c)), 'head', warnings), warnings, opts,
+    normalizeChildren(headKids.filter((c) => !gone.has(c)), 'head', warnings), warnings, opts,
   );
   const body = {
     type: 'element',

@@ -42,7 +42,7 @@ export function lint(text) {
   const headOnly = []; // checked after the walk, when <head> is known
 
   for (const node of [root, ...descendants(root)]) {
-    if (node.type === 'comment' && /--/.test(node.text)) add(at(node.pos ?? 0), 'comment', 'HTML comment contains "--"');
+    if (node.type === 'comment' && /--/.test(node.text)) add(at(node.pos ?? 0), 'comment', 'HTML comment contains "--" (fmt rewrites it to "-")', true);
     if (node.type === 'text' && /[\u200B\uFEFF]/.test(node.text)) {
       // Never legitimate in prose, and invisible in a diff. The editor's own caret
       // anchors are stripped before saving, so this means something else put them there.
@@ -106,10 +106,18 @@ export function lint(text) {
   const htmlEl = root.children.find((c) => isEl(c, 'html'));
   const canonicalBody = (htmlEl && htmlEl.children.find((c) => isEl(c, 'body')))
     ?? root.children.find((c) => isEl(c, 'body')) ?? null;
-  const relocatable = new Set();
-  for (const parent of [canonicalBody, htmlEl, root]) {
-    for (const child of parent?.children ?? []) relocatable.add(child);
-  }
+  // Built only if a misplaced head-only element exists: on a large document this
+  // is a Set of every body child.
+  let relocatable = null;
+  const isRelocatable = (node) => {
+    if (!relocatable) {
+      relocatable = new Set();
+      for (const parent of [canonicalBody, htmlEl, root]) {
+        for (const child of parent?.children ?? []) relocatable.add(child);
+      }
+    }
+    return relocatable.has(node);
+  };
   // A vocabulary element the head does not allow is content: `fmt` moves it into the
   // body, so the finding is fixable; a `<meta>` with nothing to declare is a warning.
   // Only the head's own children: those are what `fmt` relocates, so those are what a
@@ -142,7 +150,7 @@ export function lint(text) {
     // element, or inside a `<body>` that is itself out of place — it stays where it
     // is, so a finding about it must not promise a fix (invariant 4: the same
     // `<b><body><title>` shape used to be reported fixable and never repaired).
-    const moved = HEAD_MOVED.has(node.name) && relocatable.has(node);
+    const moved = HEAD_MOVED.has(node.name) && isRelocatable(node);
     add(line, 'misplaced-head', `<${node.name}> belongs in <head>`, moved);
   }
 

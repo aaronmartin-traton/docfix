@@ -443,3 +443,33 @@ test('a reversed list is reported, because Word cannot count down', async () => 
   assert.equal(warnings.length, 1, warnings.join(' | '));
   assert.match(warnings[0], /reversed/);
 });
+
+test('figure children beyond img/figcaption are kept — no text loss', async () => {
+  const files = unzip(await toDocx(body('<figure><figcaption>cap</figcaption><p>EXTRA TEXT</p></figure>')));
+  const doc = text(files.get('word/document.xml'));
+  assert.match(doc, /<w:t>cap<\/w:t>/);
+  assert.match(doc, /EXTRA TEXT/);
+});
+
+test('image alt text reaches the package as accessible alt text', async () => {
+  const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+  const src = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
+  const files = unzip(await toDocx(body(`<p><img alt="sales chart" src="${src}"></p>`)));
+  assert.match(text(files.get('word/document.xml')), /<wp:docPr [^>]*descr="sales chart"/);
+});
+
+test('a resolved thread warns that Word receives it as an open comment', async () => {
+  const warnings = [];
+  await toDocx(body(
+    '<p>see <mark data-c="c1">this</mark></p>'
+    + '<aside data-thread="c1" data-state="resolved"><p data-author="ada">done</p></aside>',
+  ), { warnings });
+  assert.ok(warnings.some((w) => /resolved thread c1/.test(w)), warnings.join(' | '));
+});
+
+test('a heading inside a list item is a heading, not an unsupported inline', async () => {
+  const warnings = [];
+  const files = unzip(await toDocx(body('<ul><li><h3>HEAD IN LI</h3></li></ul>'), { warnings }));
+  assert.doesNotMatch(warnings.join(' '), /<h3>/);
+  assert.match(text(files.get('word/document.xml')), /Heading3/);
+});

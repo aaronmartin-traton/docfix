@@ -84,6 +84,11 @@ export const ATTRS = {
   html: new Set(['data-neodoc']),
 };
 
+/** Elements that hold inline flow, where an HTML comment must not force a line
+ *  break: both the whitespace model and the serializer decide with this one set
+ *  (SPEC §4.1, §4.4). */
+export const INLINE_FLOW = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'figcaption', 'li', 'td', 'th']);
+
 /** Is `name` part of the vocabulary for `elName`? This is the closed set the
  *  editor keeps from *paste*; `fmt` keeps unknown attributes too (see below). */
 export function isAttrAllowed(elName, name) {
@@ -125,9 +130,6 @@ export function el(name, attrs = {}, children = []) {
 export function txt(text) {
   return { type: 'text', text };
 }
-export function cmt(text) {
-  return { type: 'comment', text };
-}
 
 
 export const isEl = (n, name) => n.type === 'element' && (name === undefined || n.name === name);
@@ -160,29 +162,41 @@ export function* descendants(node) {
   }
 }
 
-/** Round-trippable selector for `node` under `root`, e.g. `body > p:nth-of-type(1)`. */
-/** Ids that occur more than once: `#id` does not address one node for those. */
-function duplicateIds(root) {
-  const seen = new Set();
-  const dupes = new Set();
-  for (const node of descendants(root)) {
-    const id = node.type === 'element' && node.attrs && node.attrs.id;
-    if (!id) continue;
-    if (seen.has(id)) dupes.add(id);
-    else seen.add(id);
-  }
-  return dupes;
-}
 
 /** Is this id usable as `#id` in a selector: one node, and a plain identifier? */
 const idIsAddressable = (id) => /^[A-Za-z_][-\w]*$/.test(id);
 
-export function pathOf(root, target) {
+/** Parent links and duplicated ids from one walk. `pathOf` alone re-walks the
+ *  whole tree per level of the path, and every caller that paths a list of nodes
+ *  (`get --json`, `note ls`) would multiply that by its hits: build one index
+ *  per tree instead — nothing memoizes it, because the tree may be mutated
+ *  between two paths within one command. */
+export function treeIndex(root) {
+  const parents = new Map();
+  const seen = new Set();
+  const dupes = new Set();
+  const visit = (node, parent) => {
+    if (parent) parents.set(node, parent);
+    const id = node.type === 'element' && node.attrs && node.attrs.id;
+    if (id) {
+      if (seen.has(id)) dupes.add(id);
+      else seen.add(id);
+    }
+    for (const c of node.children || []) visit(c, node);
+  };
+  visit(root, null);
+  return {
+    dupes,
+    parentOf: (node) => parents.get(node) ?? null,
+    pathOf: (target) => pathWith(root, target, parents, dupes),
+  };
+}
+
+function pathWith(root, target, parents, dupes) {
   const parts = [];
-  const dupes = duplicateIds(root);
   let node = target;
   while (node && node !== root) {
-    const parent = (root.children || []).includes(node) ? root : parentOf(root, node);
+    const parent = parents.get(node);
     if (!parent) break;
     const sameTag = (parent.children || []).filter((c) => isEl(c) && c.name === node.name);
     let seg = node.name;
@@ -197,6 +211,11 @@ export function pathOf(root, target) {
     node = parent;
   }
   return parts.join(' > ');
+}
+
+/** Round-trippable selector for `node` under `root`, e.g. `body > p:nth-of-type(1)`. */
+export function pathOf(root, target) {
+  return treeIndex(root).pathOf(target);
 }
 
 export function parentOf(root, target) {

@@ -40,12 +40,15 @@ const IMPLIED_END = {
 
 // Sticky (`y`) scanners: one regex exec per token instead of a per-character
 // predicate test plus string concatenation. `lastIndex` is set before each use.
-const TAGNAME_RE = /[a-zA-Z0-9:_.-]+/y;
+// A tag name must start with an ASCII letter (HTML5 tag-open state): `<2`, `<3`
+// and `<-x` are prose, not markup — reading them as tags corrupts the text and
+// never converges across passes.
+const TAGNAME_RE = /[a-zA-Z][a-zA-Z0-9:_.-]*/y;
 const SPACE_RE = /\s+/y;
 const ATTRNAME_RE = /[^\s=>/]+/y;
 const UNQUOTED_RE = /[^\s>]*/y;
 const ENDTAG_RE = /<\/([a-zA-Z][^\s>]*)\s*>/y;
-const DOCTYPE_RE = /<!doctype/i;
+const DOCTYPE_RE = /<!doctype/iy;
 
 function scan(re, src, at) {
   re.lastIndex = at;
@@ -62,6 +65,7 @@ function readTag(src, i) {
   const attrs = {};
   let selfClosing = false;
   let stray = false;
+  let unterminated = false;
   const n = src.length;
   while (j < n) {
     const ws = scan(SPACE_RE, src, j);
@@ -98,6 +102,7 @@ function readTag(src, i) {
       const q = src[j];
       if (q === '"' || q === "'") {
         const endQ = src.indexOf(q, j + 1);
+        if (endQ === -1) unterminated = true;
         av = src.slice(j + 1, endQ === -1 ? n : endQ);
         j = endQ === -1 ? n : endQ + 1;
       } else {
@@ -106,9 +111,12 @@ function readTag(src, i) {
         j += av.length;
       }
     }
-    attrs[an.toLowerCase()] = decodeEntities(av);
+    // HTML keeps the first occurrence of a duplicate attribute; the last would
+    // let a second `id=` overwrite the one the document was written with.
+    const key = an.toLowerCase();
+    if (!(key in attrs)) attrs[key] = decodeEntities(av, { attribute: true });
   }
-  return { name, attrs, selfClosing, stray, end: j };
+  return { name, attrs, selfClosing, stray, unterminated, end: j };
 }
 
 function findCloseTag(src, lower, name, from) {
@@ -140,7 +148,9 @@ export function parse(src) {
 
   const addText = (target, raw, pos, mode) => {
     if (!raw) return;
-    const node = { type: 'text', text: decodeEntities(raw), pos };
+    // Raw text (script/style) is passed through untouched (SPEC §4.6): its
+    // entities are code, not characters.
+    const node = { type: 'text', text: mode === 'raw' ? raw : decodeEntities(raw), pos };
     if (mode) node.mode = mode;
     target.children.push(node);
   };
@@ -164,14 +174,21 @@ export function parse(src) {
     i = lt;
 
     if (src.startsWith('<!--', i)) {
-      const end = src.indexOf('-->', i + 4);
+      // `<!-->` and `<!--->` are complete (abruptly closed) comments, and `--!>`
+      // closes one too: none contains `-->`, so without these the rest of the
+      // document would become comment text and `fmt -w` would delete it.
+      if (src.startsWith('<!-->', i)) { parent().children.push({ type: 'comment', text: '', pos: i }); i += 5; continue; }
+      if (src.startsWith('<!--->', i)) { parent().children.push({ type: 'comment', text: '', pos: i }); i += 6; continue; }
+      let end = src.indexOf('-->', i + 4);
+      const bang = src.indexOf('--!>', i + 4);
+      if (bang !== -1 && (end === -1 || bang < end)) end = bang;
       const body = src.slice(i + 4, end === -1 ? n : end);
       parent().children.push({ type: 'comment', text: body, pos: i });
       if (end === -1) { err('unterminated comment', i); break; }
-      i = end + 3;
+      i = end + (src.startsWith('--!>', end) ? 4 : 3);
       continue;
     }
-    if (DOCTYPE_RE.test(src.slice(i, i + 12))) {
+    if (scan(DOCTYPE_RE, src, i)) {
       const end = src.indexOf('>', i);
       parent().children.push({ type: 'doctype', text: 'doctype html', pos: i });
       i = end === -1 ? n : end + 1;
@@ -187,8 +204,9 @@ export function parse(src) {
       const m = scan(ENDTAG_RE, src, i);
       if (!m) { err('malformed end tag', i); pushText('<', i); i++; continue; }
       const name = m[1].toLowerCase();
-      if (dropped.length && dropped[dropped.length - 1] === name) {
-        dropped.pop(); // the end tag of a start tag that was dropped for depth
+      const d = dropped.lastIndexOf(name);
+      if (d !== -1) {
+        dropped.length = d; // the end tag of a start tag dropped for depth
         i += m[0].length;
         continue;
       }
@@ -206,6 +224,7 @@ export function parse(src) {
     const t = readTag(src, i);
     if (!t.name) { err('malformed tag', i); pushText('<', i); i++; continue; }
     if (t.stray) err('malformed attribute dropped', i);
+    if (t.unterminated) err(`unterminated attribute value in <${t.name}>`, i);
     if (depth >= MAX_DEPTH) {
       // Record the name so its own end tag closes nothing, and keep the content. One
       // finding for the cap, not one per tag: 5 000 nested sections said it 4 488 times.
@@ -227,7 +246,9 @@ export function parse(src) {
       else { i = src.indexOf('>', close); i = i === -1 ? n : i + 1; }
       continue;
     }
-    if (!VOID.has(t.name) && !t.selfClosing) {
+    // Only a void element is closed by `/>`; on anything else a browser ignores
+    // the slash, so honouring it moved following content out of the element.
+    if (!VOID.has(t.name)) {
       if (!SCAFFOLD.has(t.name)) depth += 1;
       stack.push(node);
     }
@@ -236,6 +257,3 @@ export function parse(src) {
   return { root, errors };
 }
 
-export function parseToTree(src) {
-  return parse(src).root;
-}

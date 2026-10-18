@@ -248,6 +248,11 @@ function tableMd(node, ctx) {
   const tbody = kidsOf(node).find((c) => isEl(c, 'tbody'));
   const headRows = thead ? kidsOf(thead).filter((c) => isEl(c, 'tr')) : [];
   const bodyRows = (tbody ? kidsOf(tbody) : kidsOf(node)).filter((c) => isEl(c, 'tr'));
+  // A stray row outside the `<tbody>` (or a second tbody/thead) has no slot in a
+  // pipe table: converting the rest would silently drop it, so the whole table
+  // goes out as raw HTML (SPEC §8: never silently dropped).
+  const groups = (tag) => kidsOf(node).filter((c) => isEl(c, tag)).length;
+  if (tbody && (kidsOf(node).some((c) => isEl(c, 'tr')) || groups('tbody') > 1 || groups('thead') > 1)) return rawHtml(node);
   const all = [...headRows, ...bodyRows];
   // A pipe table is a header row plus a delimiter row plus body rows: anything
   // else (no `<thead>`, ragged rows, spanning cells) goes out as raw HTML.
@@ -312,7 +317,10 @@ function asideMd(node, ctx) {
   if (note && NOTE_TO_ALERT[note] && onlyAttrs(node, NOTE_ATTRS)) {
     return quoteMd(`[!${NOTE_TO_ALERT[note]}]\n\n${sequenceMd(kidsOf(node), ctx)}`);
   }
-  if (ctx.comments !== 'html') return null; // critic → anchored tail, drop → gone
+  // Only a comment thread is dropped or relocated by --comments=critic|drop; a
+  // note aside, or an unknown one, is content and goes out as raw HTML either
+  // way — losing it would break the round trip (SPEC §10).
+  if (attrsOf(node)['data-thread'] && ctx.comments !== 'html') return null;
   return rawHtml(node);
 }
 
@@ -335,7 +343,6 @@ function blockMd(node, ctx) {
     case 'figure': return figureMd(node, ctx);
     case 'section': return hasAttrs(node) ? rawHtml(node) : sequenceMd(kidsOf(node), ctx);
     case 'aside': return asideMd(node, ctx);
-    case 'img': return imgMd(node);
     default: return rawHtml(node);
   }
 }
@@ -546,7 +553,10 @@ function readQuote(lines, i, ctx) {
   }
   const alert = RE_ALERT.exec(inner[0] || '');
   if (alert) {
-    const note = ALERT_TO_NOTE[alert[1].toUpperCase()];
+    const kind = alert[1].toUpperCase();
+    // GFM has five alerts, the vocabulary four notes: say which one moved.
+    if (kind === 'IMPORTANT') warn(ctx, '[!IMPORTANT] has no neodoc note type; kept as info');
+    const note = ALERT_TO_NOTE[kind];
     const body = parseBlocks(inner.slice(1), ctx);
     return { html: body ? `<aside data-note="${note}">\n${body}\n</aside>` : `<aside data-note="${note}"></aside>`, i };
   }
@@ -711,7 +721,7 @@ function readDest(src, i) {
   } else {
     let depth = 0;
     const start = j;
-    while (j < src.length && (depth > 0 || (src[j] !== ')' && (depth > 0 || !/\s/.test(src[j]))))) {
+    while (j < src.length && (depth > 0 || (src[j] !== ')' && !/\s/.test(src[j])))) {
       if (src[j] === '\\') j++;
       else if (src[j] === '(') depth++;
       else if (src[j] === ')') depth--;

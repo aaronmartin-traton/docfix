@@ -203,6 +203,7 @@ const MIME_BY_EXT = {
 };
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const B64_INDEX = new Map([...B64].map((c, i) => [c, i]));
 
 /** Hand-rolled base64 so we do not depend on `atob` (absent in old Node). */
 function base64(str) {
@@ -211,7 +212,7 @@ function base64(str) {
   let buf = 0, bits = 0, o = 0;
 
   for (let i = 0; i < s.length; i++) {
-    buf = (buf << 6) | B64.indexOf(s[i]);
+    buf = (buf << 6) | (B64_INDEX.get(s[i]) ?? 0);
     bits += 6;
 
     if (bits >= 8) { bits -= 8; out[o++] = (buf >> bits) & 0xff; }
@@ -305,7 +306,7 @@ function imageRun(node, ctx) {
 
   const drawing =
     `<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">` +
-    `<wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"/>` +
+    `<wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"${alt ? ` descr="${escA(alt)}"` : ''}/>` +
     `<a:graphic><a:graphicData uri="${PIC}"><pic:pic>` +
     `<pic:nvPicPr><pic:cNvPr id="${id}" name="${escA(name)}"/><pic:cNvPicPr/></pic:nvPicPr>` +
     `<pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
@@ -320,7 +321,9 @@ function imageRun(node, ctx) {
 
 const ALIGN = new Set(['left', 'center', 'right']);
 
-const LI_BLOCKS = new Set(['p', 'pre', 'blockquote', 'table', 'hr', 'ul', 'ol']);
+// The block walker takes the whole BLOCK vocabulary: a heading or figure inside
+// a list item is structure, not an unsupported inline (img stays inline).
+const LI_BLOCKS = BLOCK;
 
 function para(o, runs) {
   const pPr = [
@@ -497,7 +500,9 @@ function figure(node, ctx) {
   let out = para({ jc: 'center' }, img ? imageRun(img, ctx) : '');
 
   if (cap) out += para({ jc: 'center' }, inlines(trimInline(cap.children || []), ctx, { i: 1 }));
-
+  // Anything else in the figure is ordinary block content, not layout noise:
+  // dropping it would lose text (SPEC §8).
+  out += blocks(kids.filter((c) => c !== img && c !== cap), ctx, null);
   return out;
 }
 
@@ -542,7 +547,12 @@ function blocks(nodes, ctx, style) {
       case 'img': out += para({ jc: 'center' }, imageRun(n, ctx)); break;
       case 'section': case 'div': out += blocks(n.children || [], ctx, style); break;
       case 'aside':
-        if (!ctx.consumedAsides.has(n)) out += blocks(n.children || [], ctx, 'Quote');
+        if (!ctx.consumedAsides.has(n)) {
+          // A thread without its anchor mark: Word comments anchor a range, so
+          // the best faithful shape is a quote paragraph — say what was lost.
+          if (n.attrs['data-thread']) ctx.warn(`thread ${n.attrs['data-thread']} has no anchor mark; exported as a quote paragraph`);
+          out += blocks(n.children || [], ctx, 'Quote');
+        }
         break;
       default:
         ctx.warn(`unsupported block <${name}> written as its text`);
@@ -563,6 +573,9 @@ const initialsOf = (author) => author.split(/[\s_-]+/).filter(Boolean).map((w) =
  * Each reply keeps its author as an italic lead-in run so attribution survives.
  */
 function commentXml(aside, id, ctx) {
+  if (aside.attrs['data-state'] === 'resolved') {
+    ctx.warn(`resolved thread ${aside.attrs['data-thread'] ?? id} exported as an open Word comment`);
+  }
   const paras = (aside.children || []).filter((c) => isEl(c, 'p'));
   const first = paras[0] || aside;
   const author = first.attrs['data-author'] || aside.attrs['data-author'] || ctx.opts.author || 'Unknown';
@@ -645,9 +658,11 @@ async function zip(parts) {
   const central = [];
   let offset = 0;
 
-  for (const part of parts) {
+  const deflatedAll = await Promise.all(parts.map((p) => deflateRaw(p.data)));
+  for (let k = 0; k < parts.length; k++) {
+    const part = parts[k];
     const name = enc.encode(part.name);
-    const deflated = await deflateRaw(part.data);
+    const deflated = deflatedAll[k];
     const method = deflated ? 8 : 0;
     const raw = deflated || part.data;
     const crc = crc32(part.data);
@@ -853,11 +868,14 @@ function makeContext(opts) {
     ],
     rel(type, target, mode) {
       const key = `${type}|${target}`;
-      const found = this.rels.find((r) => r.key === key);
+      this.relsByKey ??= new Map(this.rels.map((r) => [r.key, r]));
+      const found = this.relsByKey.get(key);
 
       if (found) return found.id;
       const id = `rId${this.rels.length + 1}`;
-      this.rels.push({ id, key, type, target, mode });
+      const entry = { id, key, type, target, mode };
+      this.rels.push(entry);
+      this.relsByKey.set(key, entry);
 
       return id;
     },

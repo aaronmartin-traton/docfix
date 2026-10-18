@@ -8,18 +8,13 @@
 // ponytail: a quote must sit inside a single text node — matching does not span
 // inline markup; upgrade when someone quotes across `<strong>` boundaries.
 
-import { descendants, el, hasBlockChild, isEl, pathOf, textOf, txt, walk } from './tree.js';
+import { descendants, el, hasBlockChild, isEl, textOf, treeIndex, txt, walk } from './tree.js';
 import { query, queryAll } from './select.js';
 
 const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
 
-function parentsOf(root) {
-  const map = new Map();
-  walk(root, (node) => {
-    for (const child of node.children || []) map.set(child, node);
-  });
-  return map;
-}
+/** One shared walk: parent links and duplicate ids (see treeIndex). */
+const parentsOf = (root) => treeIndex(root);
 
 /** Smallest `c<n>` not used by any `data-c` or `data-thread` in the document. */
 export function newId(tree) {
@@ -84,12 +79,12 @@ function wrapQuote(block, quote, id) {
 }
 
 /** Where the thread goes: after the block, or after its enclosing section/aside. */
-function threadSlot(block, parents) {
+function threadSlot(block, ix) {
   let node = block;
-  let parent = parents.get(node);
+  let parent = ix.parentOf(node);
   while (parent && (isEl(parent, 'section') || isEl(parent, 'aside'))) {
     node = parent;
-    parent = parents.get(node);
+    parent = ix.parentOf(node);
   }
   if (!parent || !parent.children) {
     throw new Error('cannot place comment thread: selected block has no parent');
@@ -106,11 +101,11 @@ function threadSlot(block, parents) {
  */
 export function addComment(tree, { body, selector, quote, text, author, at } = {}) {
   if (!body || !selector) throw new Error('addComment needs { body, selector }');
-  const parents = parentsOf(tree);
+  const ix = parentsOf(tree);
   const found = query(body, selector);
   if (!found || !isEl(found.node)) throw new Error(`selector matched no element: ${selector}`);
   const block = found.node;
-  for (let node = block; node; node = parents.get(node)) {
+  for (let node = block; node; node = ix.parentOf(node)) {
     if (isEl(node, 'head')) throw new Error(`cannot anchor a comment inside <head>: ${selector}`);
   }
   const id = newId(tree);
@@ -127,21 +122,31 @@ export function addComment(tree, { body, selector, quote, text, author, at } = {
     mark = el('mark', { 'data-c': id }, block.children || []);
     block.children = [mark];
   }
-  const { parent: slotParent, node: slotNode } = threadSlot(block, parents);
+  const { parent: slotParent, node: slotNode } = threadSlot(block, ix);
   const thread = el('aside', { 'data-thread': id, 'data-state': 'open' }, [replyP(text, author, at)]);
   slotParent.children.splice(slotParent.children.indexOf(slotNode) + 1, 0, thread);
-  return { id, anchor: mark, threadPath: pathOf(tree, thread) };
+  return { id, anchor: mark, threadPath: treeIndex(tree).pathOf(thread) };
 }
 
 /** Every `<aside data-thread>` in document order. `data-state` missing = `open`. */
 export function listComments(tree) {
+  // One walk builds the id→mark map, one the parent links: a per-thread
+  // `findMark` or `pathOf` would rescan the whole tree for every comment
+  // (SPEC §9 scale: thousands of blocks).
+  const marks = new Map();
+  walk(tree, (node) => {
+    if (isEl(node, 'mark') && has(node.attrs, 'data-c') && !marks.has(node.attrs['data-c'])) {
+      marks.set(node.attrs['data-c'], node);
+    }
+  });
+  const ix = treeIndex(tree);
   const out = [];
   walk(tree, (node) => {
     if (!isEl(node, 'aside') || !has(node.attrs, 'data-thread')) return;
     const id = node.attrs['data-thread'];
     const paragraphs = (node.children || []).filter((c) => isEl(c, 'p'));
     const first = paragraphs[0];
-    const mark = findMark(tree, id);
+    const mark = marks.get(id) ?? null;
     out.push({
       id,
       state: node.attrs['data-state'] || 'open',
@@ -149,7 +154,7 @@ export function listComments(tree) {
       at: first ? first.attrs['data-at'] : undefined,
       text: first ? textOf(first) : '',
       anchorText: mark ? textOf(mark) : '',
-      path: pathOf(tree, node),
+      path: ix.pathOf(node),
       replies: paragraphs.slice(1).map((p) => ({
         author: p.attrs['data-author'],
         at: p.attrs['data-at'],
@@ -179,7 +184,7 @@ export function replyToComment(tree, id, { text, author, at } = {}) {
 
 /** Drop every `<mark data-c=id>` (unwrapping its children) and the thread. */
 export function removeComment(tree, id) {
-  const parents = parentsOf(tree);
+  const parentOf = parentsOf(tree).parentOf;
   const marks = [];
   const threads = [];
   walk(tree, (node) => {
@@ -187,12 +192,12 @@ export function removeComment(tree, id) {
     else if (isEl(node, 'aside') && node.attrs['data-thread'] === id) threads.push(node);
   });
   for (const mark of marks) {
-    const parent = parents.get(mark);
+    const parent = parentOf(mark);
     if (!parent || !parent.children) continue;
     parent.children.splice(parent.children.indexOf(mark), 1, ...(mark.children || []));
   }
   for (const thread of threads) {
-    const parent = parents.get(thread);
+    const parent = parentOf(thread);
     if (parent && parent.children) parent.children.splice(parent.children.indexOf(thread), 1);
   }
   return { marks: marks.length, threads: threads.length };

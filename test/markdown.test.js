@@ -381,3 +381,28 @@ test('a column is only a pipe table when every cell agrees on its alignment', ()
   assert.match(roundTrip(uniform).md, /^\| h \|\n\| --: \|/, 'a uniform column keeps the pipe table');
   assert.equal(roundTrip(uniform).got, canon(uniform));
 });
+
+test('--comments=critic|drop keeps asides that are not comment threads', () => {
+  // A note aside keeps its alert form and an unknown aside stays raw HTML:
+  // `drop` strips *comments*, never content (SPEC §8, §10).
+  for (const mode of ['critic', 'drop']) {
+    const out = toMarkdown(bodyNode('<aside data-note="tip"><p>NOTE</p></aside><aside><p>PLAIN</p></aside>'), { comments: mode });
+    assert.match(out, /\[!TIP\]/, mode);
+    assert.match(out, /NOTE/, mode);
+    assert.match(out, /<aside>/, mode);
+    assert.match(out, /PLAIN/, mode);
+  }
+});
+
+test('a table with rows outside its tbody goes out as raw HTML, losing nothing', () => {
+  const t = '<table><thead><tr><th>h</th></tr></thead><tbody><tr><td>a</td></tr></tbody><tr><td>LOST</td></tr></table>';
+  const md = toMarkdown(bodyNode(t));
+  assert.match(md, /<table>/);
+  assert.match(md, /LOST/);
+  assert.doesNotMatch(md, /^\|/m, 'a pipe table would drop the stray row');
+});
+
+test('[!IMPORTANT] becomes info with a warning, not silently', () => {
+  const { warnings } = fromMarkdown('> [!IMPORTANT]\n> Handle with care.');
+  assert.ok(warnings.some((w) => /IMPORTANT/.test(w)), warnings.join(' | '));
+});

@@ -33,6 +33,19 @@ function tables() {
   for (const name of LEGACY_DATA.split(',')) bare.set(name, named.get(name));
 }
 
+// HTML5 remaps the C1 controls (0x80–0x9F) to Windows-1252 before emitting: a
+// browser shows `—` for `&#151;`, so writing the raw code point would put an
+// invisible character in the file where the author saw a dash. Five of them have
+// no mapping and keep their code points.
+const C1 = new Map([
+  [0x80, 0x20ac], [0x82, 0x201a], [0x83, 0x0192], [0x84, 0x201e], [0x85, 0x2026],
+  [0x86, 0x2020], [0x87, 0x2021], [0x88, 0x02c6], [0x89, 0x2030], [0x8a, 0x0160],
+  [0x8b, 0x2039], [0x8c, 0x0152], [0x8e, 0x017d], [0x91, 0x2018], [0x92, 0x2019],
+  [0x93, 0x201c], [0x94, 0x201d], [0x95, 0x2022], [0x96, 0x2013], [0x97, 0x2014],
+  [0x98, 0x02dc], [0x99, 0x2122], [0x9a, 0x0161], [0x9b, 0x203a], [0x9c, 0x0153],
+  [0x9e, 0x017e], [0x9f, 0x0178],
+]);
+
 function numeric(body) {
   const hex = body[1] === 'x' || body[1] === 'X';
   const cp = parseInt(hex ? body.slice(2) : body.slice(1), hex ? 16 : 10);
@@ -40,16 +53,23 @@ function numeric(body) {
   // surrogate would also reach the file as invalid UTF-8, so there is no option
   // to keep it.
   if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return '\uFFFD';
-  return String.fromCodePoint(cp);
+  return String.fromCodePoint(C1.get(cp) ?? cp);
 }
 
-export function decodeEntities(s) {
+export function decodeEntities(s, opts = {}) {
   if (!s.includes('&')) return s;
-  return s.replace(REFERENCE, (match, body, semi) => {
+  const attribute = !!opts.attribute;
+  return s.replace(REFERENCE, (match, body, semi, offset, whole) => {
     if (body[0] === '#') return numeric(body);
     tables();
     const hit = semi ? named.get(body) : bare.get(body);
-    return hit === undefined ? match : hit;
+    if (hit === undefined) return match;
+    // In an attribute value a semicolon-less legacy reference followed by `=` or
+    // an alphanumeric is left alone (HTML5): `?a=1&not=2&copy=2024` is a query
+    // string, not `?a=1¬=2©=2024`.
+    const after = whole[offset + match.length];
+    if (!semi && attribute && after !== undefined && /[=\w]/.test(after)) return match;
+    return hit;
   });
 }
 

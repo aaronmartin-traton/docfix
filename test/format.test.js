@@ -390,3 +390,51 @@ test('a title inside a nested head still names the document', () => {
   assert.match(out, /<title>ONLY<\/title>/, 'a browser parsing the original uses that name');
   assert.equal(fmt(out), out);
 });
+
+test('prose that looks like a tag is not a tag (HTML5 tag-open state)', () => {
+  // `<2` in prose used to become a `<2 and="">` element, destroying the text and
+  // growing the file on every pass; it is escaped text now, and it converges.
+  assert.deepEqual(bodyOf(fmt('<p>1<2 and 3>2</p>')), ['    <p>1&lt;2 and 3&gt;2</p>']);
+  assert.equal(fmt(fmt('<p>1<2 and 3>2</p>')), fmt('<p>1<2 and 3>2</p>'));
+});
+
+test('abruptly closed comments do not swallow the rest of the document', () => {
+  assert.deepEqual(bodyOf(fmt('<p>a<!-->b</p><p>c</p>')), ['    <p>a<!---->b</p>', '    <p>c</p>']);
+  assert.deepEqual(bodyOf(fmt('<p>x<!--y--!>z</p>')), ['    <p>x<!--y-->z</p>']);
+});
+
+test('a comment inside inline flow keeps the spaces around it', () => {
+  assert.deepEqual(bodyOf(fmt('<p>a <!--c--> b</p>')), ['    <p>a <!--c--> b</p>']);
+  assert.deepEqual(bodyOf(fmt('<ul><li>a <!--c--> b</li></ul>')), [
+    '    <ul>',
+    '      <li>a <!--c--> b</li>',
+    '    </ul>',
+  ]);
+});
+
+test('a legacy reference in a URL is not decoded (HTML5 attribute rule)', () => {
+  assert.match(fmt('<a href="https://x.example/?a=1&not=2&copy=2024">q</a>'),
+    /href="https:\/\/x\.example\/\?a=1&amp;not=2&amp;copy=2024"/);
+});
+
+test('C1 numeric references become their Windows-1252 characters', () => {
+  assert.deepEqual(bodyOf(fmt('<p>&#151;dash&#128;euro</p>')), ['    <p>—dash€euro</p>']);
+});
+
+test('script text is passed through untouched, entities and all', () => {
+  assert.match(fmt('<script>if (a &amp;&amp; b) {}</script>'), /if \(a &amp;&amp; b\) \{\}/);
+});
+
+test('a duplicate attribute keeps its first value; a stray self-closing slash closes nothing', () => {
+  assert.match(fmt('<p ID="a" id="b">dup</p>'), /<p id="a">dup<\/p>/);
+  const out = fmt('<section/>tail');
+  assert.match(out, /<section>/);
+  assert.ok(out.indexOf('tail') > out.indexOf('<section>'), 'tail stays inside the section');
+  assert.ok(out.indexOf('tail') < out.indexOf('</section>'), 'tail stays inside the section');
+});
+
+test('an unterminated attribute value is reported by lint, not silently eaten', () => {
+  const findings = lint('<p title="oops\n<p>kept text');
+  assert.ok(findings.some((f) => f.rule === 'parse' && /unterminated attribute/.test(f.message)),
+    JSON.stringify(findings));
+});

@@ -301,7 +301,6 @@ function hit(node, idx) {
  */
 export function queryAll(root, selectorText) {
   const sel = selectorText && selectorText.groups ? selectorText : parseSelector(selectorText);
-  if (!sel || !sel.groups) throw new Error('selector must be a string or parseSelector() result');
   const idx = buildIndex(root);
   const out = [];
   if (isBareBody(sel)) {
@@ -324,7 +323,16 @@ export function queryAll(root, selectorText) {
 
 /** The first match in document order, or `null`. */
 export function query(root, selectorText) {
-  return queryAll(root, selectorText)[0] || null;
+  const sel = selectorText && selectorText.groups ? selectorText : parseSelector(selectorText);
+  if (isBareBody(sel)) return queryAll(root, sel)[0] || null;
+  const idx = buildIndex(root);
+  for (const node of descendants(root)) {
+    if (!isEl(node)) continue;
+    for (const parts of sel.groups) {
+      if (matchesComplex(node, idx, parts, parts.length - 1)) return hit(node, idx);
+    }
+  }
+  return null;
 }
 
 /** Round-trippable selector for `node` — the same string `pathOf` builds. */
