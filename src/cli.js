@@ -5,16 +5,17 @@
 // write to an already-canonical file changes only what the command touched.
 // (If the file was not canonical, the write normalizes it; the CLI says so.)
 
-import { chmodSync, closeSync, existsSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { format, normalizeDocument, normalizeFragment, emitBlock, serialize } from './format.js';
 import { parse } from './parse.js';
-import { INLINE, descendants, isEl, parentOf, pathOf, textOf } from './tree.js';
+import { INLINE, descendants, isEl, parentOf, textOf, treeIndex } from './tree.js';
 import { lint } from './lint.js';
 import { THEME_CSS } from './theme.js';
 import { queryAll } from './select.js';
 import { addComment, acceptChanges, listComments, rejectChanges, removeComment, replyToComment, resolveComment } from './comments.js';
 import { fromMarkdown, toMarkdown } from './markdown.js';
+import { bodyBlocks, diffBodies } from './diff.js';
 import { VERSION } from './version.js';
 
 const out = (s) => process.stdout.write(`${s}\n`);
@@ -33,15 +34,17 @@ export async function main(argv) {
       if (name === undefined || name === 'help' || name === '--help' || name === '-h') { out(USAGE); return 0; }
       return fail(`unknown command "${name}" — run: neodoc help`);
     }
+    if (args.flags.help) { out(USAGE); return 0; }
     return await command(args);
   } catch (e) {
+    if (e?.noMatch) { err(`neodoc: ${e.message}`); return 1; }
     return fail(e?.message ?? String(e));
   }
 }
 
 // ------------------------------------------------------------------- arguments
 
-const BOOLEAN_FLAGS = new Set(['check', 'write', 'w', 'json', 'text', 'stdin', 'fix', 'open', 'done', 'quiet', 'help']);
+const BOOLEAN_FLAGS = new Set(['check', 'write', 'w', 'json', 'text', 'stdin', 'fix', 'open', 'done', 'markdown', 'help']);
 
 // Flags that take a value. Listing them keeps a value that looks like a flag intact
 // (`--md '-- x'`), while a following *known* flag still means "no value"
@@ -133,7 +136,9 @@ function openDoc(file) {
 }
 
 /** Temp file + rename. `wx` so a planted symlink cannot make us write through it,
- *  and the target's own mode is restored so `fmt -w` never widens permissions. */
+ *  and the target's own mode is restored so `fmt -w` never widens permissions.
+ *  A failed write removes the temp file (serve.js has the async twin of this
+ *  recipe — change both or neither). */
 function writeAtomic(file, text, bytes = null) {
   const tmp = `${file}.neodoc-${process.pid}.tmp`;
   let mode = 0o644;
@@ -142,11 +147,14 @@ function writeAtomic(file, text, bytes = null) {
   const fd = openSync(tmp, 'wx', 0o600);
   try {
     writeFileSync(fd, data);
-  } finally {
-    closeSync(fd);
+    chmodSync(tmp, mode);
+    renameSync(tmp, file);
+  } catch (e) {
+    try { closeSync(fd); } catch { /* already closed */ }
+    try { unlinkSync(tmp); } catch { /* nothing to clean up */ }
+    throw e;
   }
-  chmodSync(tmp, mode);
-  renameSync(tmp, file);
+  closeSync(fd);
 }
 
 function saveDoc(doc, target = doc.file) {
@@ -158,7 +166,7 @@ function saveDoc(doc, target = doc.file) {
   if (target === '-') { process.stdout.write(text); return; }
   writeAtomic(target, text);
   for (const w of doc.warnings) err(`${target}: ${w}`);
-  out(`${target}  ${text.length} bytes${doc.reformatted ? '  (was not canonical: reformatted)' : ''}`);
+  out(`${target}  ${Buffer.byteLength(text)} bytes${doc.reformatted ? '  (was not canonical: reformatted)' : ''}`);
 }
 
 function fragmentDoc(nodes, title) {
@@ -177,7 +185,9 @@ function inBody(doc, node) {
 
 function bodyHits(doc, selector) {
   const hits = queryAll(doc.html, selector);
-  if (!hits.length) throw new Error(`no element matches selector: ${selector}`);
+  // "No match" is a document fact, not a usage error: SPEC §7 gives it exit 1,
+  // the same as `get`. A selector that does not parse stays a usage error (2).
+  if (!hits.length) { const e = new Error(`no element matches selector: ${selector}`); e.noMatch = true; throw e; }
   const outside = hits.filter((h) => !inBody(doc, h.node));
   if (outside.length) throw new Error(`selector matched outside <body>: ${selector}`);
   return hits;
@@ -231,7 +241,7 @@ function cmdFmt(args) {
     }
     if (args.flags.w || args.flags.write) {
       writeAtomic(file, text);
-      out(`${file}  ${text.length} bytes${text === raw ? '  (unchanged)' : ''}`);
+      out(`${file}  ${Buffer.byteLength(text)} bytes${text === raw ? '  (unchanged)' : ''}`);
     } else process.stdout.write(text);
   }
   return bad ? 1 : 0;
@@ -280,12 +290,13 @@ function cmdGet(args) {
   const doc = openDoc(file);
   const hits = queryAll(doc.html, selector);
   if (args.flags.json) {
+    const ix = treeIndex(doc.html);
     out(JSON.stringify({
       ok: hits.length > 0,
       file,
       count: hits.length,
       matches: hits.map((h) => ({
-        path: pathOf(doc.html, h.node),
+        path: ix.pathOf(h.node),
         tag: h.node.name,
         id: h.node.attrs.id ?? null,
         attrs: h.node.attrs,
@@ -294,14 +305,15 @@ function cmdGet(args) {
       })),
     }, null, 2));
   } else {
-    for (const h of hits) out(`${pathOf(doc.html, h.node)}\t${args.flags.text ? textOf(h.node) : linesOf(h.node)}`);
+    const ix = treeIndex(doc.html);
+    for (const h of hits) out(`${ix.pathOf(h.node)}\t${args.flags.text ? textOf(h.node) : linesOf(h.node)}`);
   }
   return hits.length ? 0 : 1;
 }
 
 function cmdSet(args) {
   const [file, selector] = args.positional;
-  if (!file || !selector) return fail('set: usage: neodoc set FILE SELECTOR (--md S | --html S | --file F)');
+  if (!file || !selector) return fail('set: usage: neodoc set FILE SELECTOR (--md S | --html S | --file F | --stdin)');
   const doc = openDoc(file);
   const [hit] = bodyHits(doc, selector);
   const { nodes } = fragmentSource(args.flags);
@@ -309,6 +321,7 @@ function cmdSet(args) {
   if (INLINE.has(hit.node.name) && nodes.some((n) => n.type === 'element' && !INLINE.has(n.name))) {
     throw new Error(`set: cannot put block content into inline <${hit.node.name}>`);
   }
+  renumberThreads(doc, nodes);
   hit.parent.children.splice(hit.index, 1, ...nodes);
   saveDoc(doc);
   return 0;
@@ -324,6 +337,7 @@ function cmdAdd(args) {
   const doc = openDoc(file);
   const [hit] = bodyHits(doc, target);
   const { nodes } = fragmentSource(args.flags);
+  renumberThreads(doc, nodes);
   if (mode === 'into') {
     if (INLINE.has(hit.node.name)) throw new Error(`add: <${hit.node.name}> cannot contain blocks`);
     // `--into 'ul' --md '- x'` means "add an item", not "nest a list": when the
@@ -351,6 +365,27 @@ function cmdRm(args) {
   saveDoc(doc);
   out(`removed ${hits.length} block(s)`);
   return 0;
+}
+
+/** A fragment's comment ids always start at `c1`, and the document may already
+ *  use those: renumber the fragment's `data-c`/`data-thread` pairs past every id
+ *  the document has, keeping each mark↔thread pair on one id (SPEC §5). */
+function renumberThreads(doc, nodes) {
+  let next = 0;
+  for (const n of descendants(doc.root)) {
+    const m = /^c(\d+)$/.exec(n.attrs?.['data-c'] ?? n.attrs?.['data-thread'] ?? '');
+    if (m) next = Math.max(next, Number(m[1]));
+  }
+  const map = new Map();
+  for (const n of nodes.flatMap((top) => [top, ...descendants(top)])) {
+    for (const key of ['data-c', 'data-thread']) {
+      const id = n.attrs?.[key];
+      // Attrs are strings or absent; anything else is not a comment id.
+      if (!id || id[0] !== 'c') continue;
+      if (!map.has(id)) map.set(id, `c${++next}`);
+      n.attrs[key] = map.get(id);
+    }
+  }
 }
 
 function cmdId(args) {
@@ -485,7 +520,7 @@ async function convert(args, kind) {
   if (kind === 'md') {
     const md = toMarkdown(doc.body, { comments: String(args.flags.comments ?? 'html') });
     if (target === '-') process.stdout.write(md);
-    else { writeAtomic(target, md); out(`${target}  ${md.length} bytes`); }
+    else { writeAtomic(target, md); out(`${target}  ${Buffer.byteLength(md)} bytes`); }
     return 0;
   }
   // Loaded on demand so every other command skips docx.js and, more importantly,
@@ -506,6 +541,114 @@ async function convert(args, kind) {
 function metaOf(doc, name) {
   const meta = doc.head.children.find((c) => isEl(c, 'meta') && c.attrs.name === name);
   return meta ? meta.attrs.content : undefined;
+}
+
+/** `neodoc diff A B`: what changed between two documents, block by block. Both
+ *  sides are canonicalized first, so a reformat or a rewrapped attribute is not a
+ *  change; exit 1 when they differ (the diff(1) convention). */
+function cmdDiff(args) {
+  const [aFile, bFile] = args.positional;
+  if (!aFile || !bFile) return fail('diff: usage: neodoc diff FILE_A FILE_B [--markdown] [--json]');
+  const a = openDoc(aFile);
+  const b = openDoc(bFile);
+  const ops = diffBodies(bodyBlocks(a.body), bodyBlocks(b.body));
+  const asMarkdown = args.flags.markdown === true;
+  const render = (node) => {
+    if (!asMarkdown || node.type !== 'element') return linesOf(node);
+    return toMarkdown({ type: 'element', name: 'body', attrs: {}, children: [node] }, { comments: 'html' }).trimEnd();
+  };
+  const titleOf = (doc) => (doc.head ? linesOf(doc.head.children.find((c) => isEl(c, 'title')) ?? { type: 'element', name: 'title', attrs: {}, children: [] }) : '');
+  const titleA = titleOf(a);
+  const titleB = titleOf(b);
+  const changed = ops.some((op) => op.op !== 'same') || titleA !== titleB;
+  const s = summarize(ops);
+  if (args.flags.json) {
+    out(JSON.stringify({
+      ok: !changed,
+      a: aFile,
+      b: bFile,
+      title: titleA === titleB ? null : { a: titleA, b: titleB },
+      summary: s,
+      hunks: hunksOf(ops, render),
+    }, null, 2));
+    return changed ? 1 : 0;
+  }
+  if (!changed) { out(`${aFile} and ${bFile} are the same document`); return 0; }
+  out(`--- ${aFile}`);
+  out(`+++ ${bFile}`);
+  if (titleA !== titleB) {
+    out(`~ title ${titleA ? `- ${titleA}` : '(none)'}`);
+    out(`~ title ${titleB ? `+ ${titleB}` : '(none)'}`);
+  }
+  for (const hunk of hunksOf(ops, render)) {
+    out(`@@ -${hunk.aStart},${hunk.aCount} +${hunk.bStart},${hunk.bCount} @@`);
+    for (const line of hunk.lines) out(line);
+  }
+  out(`summary: ${s.replaced} replaced, ${s.added} added, ${s.removed} removed, ${s.same} unchanged`);
+  return 1;
+}
+
+/** Group the ops into git-like hunks: maximal runs of change between `same`s.
+ *  The hunk header counts *blocks* (1-based), not lines: a block is the unit a
+ *  document is written and reviewed in. */
+function hunksOf(ops, render) {
+  const hunks = [];
+  let run = [];
+  const push = () => {
+    if (!run.length) return;
+    const aIdx = run.map((op) => op.ai).filter((i) => i !== undefined);
+    const bIdx = run.map((op) => op.bi).filter((i) => i !== undefined);
+    hunks.push({
+      aStart: (aIdx.length ? Math.min(...aIdx) : Math.min(...bIdx) - 1) + 1,
+      aCount: aIdx.length,
+      bStart: (bIdx.length ? Math.min(...bIdx) : Math.min(...aIdx) - 1) + 1,
+      bCount: bIdx.length,
+      lines: run.flatMap((op) => render(op.a ?? op.b).split('\n').map((l) => `${op.op === 'del' ? '-' : '+'} ${l}`)),
+    });
+    run = [];
+  };
+  for (const op of ops) {
+    if (op.op === 'same') push();
+    else run.push(op);
+  }
+  push();
+  return hunks;
+}
+
+/** A deletion paired with an insertion of the *same kind of block* is one
+ *  replacement, not a delete plus an unrelated insert: a reviewer wants "3
+ *  paragraphs rewritten", not "3 added, 3 removed". Different tags (a list
+ *  replaced by a paragraph) stay separate. */
+function summarize(ops) {
+  let replaced = 0;
+  let added = 0;
+  let removed = 0;
+  let same = 0;
+  let run = [];
+  const settle = () => {
+    if (!run.length) return;
+    const pool = new Map(); // tag -> queue of as-yet-unpaired deletions
+    for (const op of run) {
+      if (op.op === 'add') {
+        const kind = op.b.type === 'comment' ? '#comment' : op.b.name;
+        const q = pool.get(kind);
+        if (q && q.length) { q.shift(); replaced++; }
+        else added++;
+      } else {
+        const kind = op.a.type === 'comment' ? '#comment' : op.a.name;
+        if (!pool.has(kind)) pool.set(kind, []);
+        pool.get(kind).push(op);
+      }
+    }
+    for (const q of pool.values()) removed += q.length;
+    run = [];
+  };
+  for (const op of ops) {
+    if (op.op === 'same') { settle(); same++; }
+    else run.push(op);
+  }
+  settle();
+  return { replaced, added, removed, same };
 }
 
 const MIME = {
@@ -637,6 +780,7 @@ const COMMANDS = {
   css: cmdCss,
   bench: cmdBench,
   serve: cmdServe,
+  diff: cmdDiff,
 };
 
 const USAGE = `neodoc ${VERSION} — plaintext HTML documents
@@ -662,6 +806,7 @@ const USAGE = `neodoc ${VERSION} — plaintext HTML documents
   neodoc import [FILE.md] [-o OUT]            markdown -> neodoc
   neodoc md FILE [-o OUT] [--comments html|critic|drop]
   neodoc docx FILE [-o OUT]
+  neodoc diff FILE_A FILE_B [--markdown] [--json]      semantic diff (blocks, not bytes)
 
   neodoc serve FILE [--port N] [--open]
   neodoc bench FILE [--rounds N]
@@ -669,4 +814,5 @@ const USAGE = `neodoc ${VERSION} — plaintext HTML documents
 
 Selectors are CSS (SPEC §7) matched against the whole document, so
 \`body > section:nth-child(2) > p\` works. Writing commands save in place;
-use -o - for stdout. Exit codes: 0 ok, 1 lint/--check violations, 2 usage error.`;
+use -o - for stdout. Exit codes: 0 ok, 1 lint/--check violation, no match, or
+diff found a difference, 2 usage error.`;

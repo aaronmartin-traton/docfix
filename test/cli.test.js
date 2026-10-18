@@ -158,3 +158,53 @@ test('an id containing a quote is usable, and still counts as taken', () => {
   // The uniqueness probe interpolates the id into a selector: it must still find it.
   assert.equal(cli(['id', file, '--for', 'body > p:nth-of-type(2)', '--as', 'q"z']).status, 2);
 });
+
+test('diff: same document exits 0, a change exits 1, a missing operand is usage', () => {
+  const a = tmpFile('a.nd.html', DOC);
+  const same = cli(['diff', a, a]);
+  assert.equal(same.status, 0);
+  assert.match(same.stdout, /are the same document/);
+  const changed = tmpFile('c.nd.html', DOC.replace('<p>hi</p>', '<p>HI</p>'));
+  const res = cli(['diff', a, changed]);
+  assert.equal(res.status, 1);
+  assert.match(res.stdout, /- <p>hi<\/p>/);
+  assert.match(res.stdout, /\+ <p>HI<\/p>/);
+  assert.match(res.stdout, /summary: 1 replaced/);
+  assert.equal(cli(['diff', a]).status, 2);
+});
+
+test('diff --json ok agrees with the exit code; --markdown renders changed blocks', () => {
+  const a = tmpFile('a.nd.html', DOC);
+  const changed = tmpFile('c.nd.html', DOC.replace('<p>hi</p>', '<p>HI <em>em</em></p>'));
+  const json = JSON.parse(cli(['diff', a, changed, '--json']).stdout);
+  assert.equal(json.ok, false);
+  assert.equal(json.summary.replaced, 1);
+  assert.match(cli(['diff', a, changed, '--markdown']).stdout, /\+ HI \*em\*/);
+});
+
+test('mutating commands exit 1 on no match — a document fact, not a usage error', () => {
+  const file = tmpFile('doc.nd.html', DOC);
+  const before = readFileSync(file, 'utf8');
+  for (const argv of [['set', file, 'body > h1', '--md', 'x'], ['rm', file, 'body > h1'], ['add', file, '--after', 'body > h1', '--md', 'x']]) {
+    const res = cli(argv);
+    assert.equal(res.status, 1, `${argv[0]}: ${res.stderr}`);
+    assert.match(res.stderr, /no element matches/);
+  }
+  assert.equal(readFileSync(file, 'utf8'), before, 'a no-match must not rewrite the file');
+});
+
+test('byte counts are bytes, not UTF-16 code units', () => {
+  const file = tmpFile('uni.nd.html', DOC.replace('<p>hi</p>', '<p>héllo — ✓✓✓</p>'));
+  const res = cli(['fmt', '-w', file]);
+  const reported = Number(/(\d+) bytes/.exec(res.stdout)[1]);
+  assert.equal(reported, readFileSync(file).length, 'the number must agree with wc -c');
+});
+
+test('a markdown fragment grafted into a document renumbers its comment ids', () => {
+  const file = tmpFile('c.nd.html', DOC);
+  assert.equal(cli(['note', 'add', file, 'body > p', '--say', 'first']).status, 0);
+  assert.equal(cli(['add', file, '--after', 'body > p', '--md', 'more {==stuff==}{>>note<<}']).status, 0);
+  const text = readFileSync(file, 'utf8');
+  assert.match(text, /data-c="c2"/, 'the fragment\'s c1 was renumbered past the document\'s');
+  assert.match(text, /data-thread="c2"/);
+});
