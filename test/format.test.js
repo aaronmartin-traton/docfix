@@ -438,3 +438,12 @@ test('an unterminated attribute value is reported by lint, not silently eaten', 
   assert.ok(findings.some((f) => f.rule === 'parse' && /unterminated attribute/.test(f.message)),
     JSON.stringify(findings));
 });
+
+test('a space inside an inline element is a word gap, not layout', () => {
+  // Word splits "subtle emphasis followed" into runs; the two-space run between
+  // them is content. Trimming it at an inline element's edge joined the words.
+  assert.deepEqual(bodyOf(fmt('<p>a<em> </em>b</p>')), ['    <p>a<em> </em>b</p>']);
+  assert.deepEqual(bodyOf(fmt('<p>a<strong> </strong>b</p>')), ['    <p>a<strong> </strong>b</p>']);
+  const once = fmt('<p>a<em> </em>b</p>');
+  assert.equal(fmt(once), once);
+});

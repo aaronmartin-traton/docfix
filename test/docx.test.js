@@ -187,7 +187,9 @@ test('a 2×2 table produces four bounded cells with an aligned, shaded header', 
   assert.equal((doc.match(/<w:tcPr>/g) || []).length, 4);
   assert.match(doc, /<w:tbl>/);
   assert.match(doc, /<w:tblBorders>/);
-  assert.match(doc, /<w:tblGrid><w:gridCol\/><w:gridCol\/><\/w:tblGrid>/);
+  // Grid columns carry explicit widths: LibreOffice draws a `gridSpan` cell as two
+  // columns when the grid itself has no advances.
+  assert.match(doc, /<w:tblGrid><w:gridCol w:w="4680"\/><w:gridCol w:w="4680"\/><\/w:tblGrid>/);
   assert.match(doc, /<w:shd w:val="clear" w:color="auto" w:fill="D9D9D9"\/>/);
   assert.match(doc, /<w:jc w:val="right"\/>/);
   assert.match(doc, /<w:rPr><w:b\/><\/w:rPr>/);
@@ -472,4 +474,25 @@ test('a heading inside a list item is a heading, not an unsupported inline', asy
   const files = unzip(await toDocx(body('<ul><li><h3>HEAD IN LI</h3></li></ul>'), { warnings }));
   assert.doesNotMatch(warnings.join(' '), /<h3>/);
   assert.match(text(files.get('word/document.xml')), /Heading3/);
+});
+
+test('a spanning cell occupies one grid slot per row (no phantom vMerge cells)', async () => {
+  const doc = text(unzip(await toDocx(body(
+    '<table><tbody><tr><td colspan="2">wide</td></tr><tr><td>a</td><td>b</td></tr></tbody></table>',
+  ))).get('word/document.xml'));
+
+  assert.match(doc, /<w:gridSpan w:val="2"\/>/);
+  assert.match(doc, /<w:tcW w:w="9360" w:type="dxa"\/>/);
+  assert.equal((doc.match(/<w:vMerge\/>/g) || []).length, 0, 'a colspan is not a vertical merge');
+  assert.equal((doc.match(/<w:tc>/g) || []).length, 3, 'one wide cell plus two normal ones');
+});
+
+test('a table cell with block content keeps its paragraph style, not an object', async () => {
+  const doc = text(unzip(await toDocx(body(
+    '<table><tr><th><p>head</p><p>more</p></th></tr></table>',
+  ))).get('word/document.xml'));
+
+  assert.doesNotMatch(doc, /\[object Object\]/);
+  assert.match(doc, /<w:pStyle w:val="Normal"\/>/);
+  assert.match(doc, /<w:rPr><w:b\/><\/w:rPr><w:t>head<\/w:t>/);
 });

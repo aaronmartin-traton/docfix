@@ -9,7 +9,7 @@
 import { parse } from './parse.js';
 import { THEME_CSS } from './theme.js';
 import { GENERATOR } from './version.js';
-import { BLOCK, HEAD_MOVED, HEAD_ONLY, INLINE_FLOW, RENAMES, VOCAB, VOID, isDroppedAttr, isEmptyInline } from './tree.js';
+import { BLOCK, HEAD_MOVED, HEAD_ONLY, INLINE, INLINE_FLOW, RENAMES, VOCAB, VOID, isDroppedAttr, isEmptyInline } from './tree.js';
 import { escapeText, escapeAttr } from './entities.js';
 
 const INDENT = '  ';
@@ -144,14 +144,18 @@ function fixWhitespace(children, parentName) {
     if (collapsed === '') continue;
     if (collapsed === ' ') {
       // Between two inline elements this is one space; at the edge of a block's
-      // content it is layout, and the loop below drops it again.
-      if (kept.length > 0) { child.text = ' '; kept.push(child); }
+      // content it is layout, and the loop below drops it again. Inside an inline
+      // element it is never layout: `<em> </em>` is the word gap a source put there
+      // (Word splits such runs), and dropping it joins two words.
+      if (kept.length > 0 || INLINE.has(parentName)) { child.text = ' '; kept.push(child); }
       continue;
     }
     child.text = collapsed;
     kept.push(child);
   }
-  if (!block) {
+  // Edge trimming is a *block* rule: inside an inline element a space at the edge
+  // is the gap between that element's text and its neighbours (`<em> </em>`).
+  if (!block && !INLINE.has(parentName)) {
     const first = kept[0];
     if (first && first.type === 'text' && !first.mode) first.text = first.text.replace(TRIM_START, '');
     // Trailing whitespace at the end of a block's content is removed. The layout

@@ -51,7 +51,11 @@ const XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 
 // --------------------------------------------------------------------- escaping
 
-const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// XML 1.0 cannot carry most C0 controls (nor U+FFFE/U+FFFF): a document containing
+// one must not produce a package Word refuses to open. The control is dropped
+// rather than turned into U+FFFD, because it is invisible either way.
+const XML_INVALID = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+const esc = (s) => String(s).replace(XML_INVALID, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 const escA = (s) => esc(s).replace(/"/g, '&quot;');
 
@@ -178,7 +182,7 @@ function inlineNode(n, ctx, st) {
     const inner = inlines(n.children || [], ctx, del ? { ...st, del: true } : st);
 
     return `<w:${name} w:id="${id}" w:author="${escA(n.attrs['data-author'] || ctx.opts.author || 'Unknown')}"` +
-      ` w:date="${escA(isoDate(n.attrs['data-at'], FIXED_DATE))}">${inner}</w:${name}>`;
+      ` w:date="${escA(isoStamp(n.attrs['data-at'], FIXED_DATE))}">${inner}</w:${name}>`;
   }
 
   ctx.warn(`unsupported inline <${name}> written as plain text`);
@@ -277,6 +281,10 @@ function imageRun(node, ctx) {
   }
 
   const ext = EXT_BY_MIME[img.mime] || extOf(src) || 'png';
+  if (img.mime === 'image/svg+xml' && !ctx.warnedSvg) {
+    ctx.warnedSvg = true;
+    ctx.warn('an SVG image is embedded; readers without SVG support (LibreOffice) will not show it');
+  }
   let name = ctx.media.get(src);
 
   if (!name) {
@@ -337,10 +345,10 @@ function para(o, runs) {
   return `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ''}${runs}</w:p>`;
 }
 
-function heading(node, ctx, nodeName) {
+function heading(node, ctx, nodeName, runProps = {}) {
   const level = HEADINGS.has(nodeName) ? Number(nodeName[1]) : 1;
 
-  return para({ style: `Heading${level}` }, inlines(trimInline(node.children || []), ctx));
+  return para({ style: `Heading${level}` }, inlines(trimInline(node.children || []), ctx, runProps));
 }
 
 /** `pre` → one NeodocCode paragraph per line (Word has no block-of-code concept). */
@@ -352,7 +360,7 @@ function codeBlock(node) {
   return lines.map((l) => para({ style: 'NeodocCode' }, l === '' ? '' : run(l))).join('');
 }
 
-function list(node, ctx, ordered, ilvl, numId) {
+function list(node, ctx, ordered, ilvl, numId, runProps = {}, width = 9360) {
   // Each ordered list gets its own `w:num` instance: Word continues the count of
   // any other list that shares a numId, so separate `<ol>`s must not share one.
   // numId 1 is always the bullet list, defined in numberingXml.
@@ -377,15 +385,24 @@ function list(node, ctx, ordered, ilvl, numId) {
 
     if (checked === 'true') marker = run('\u2611 ');
     else if (checked === 'false') marker = run('\u2610 ');
-    out += para({ num: { numId, ilvl } }, marker + inlines(trimInline(inlineKids), ctx));
+    // `<li><p>text</p></li>` is a numbered paragraph, not an empty numbered line
+    // followed by a plain paragraph: Word would show the marker alone.
+    let inlinePart = inlineKids;
+    let blocksPart = blockKids;
+    if (!inlinePart.some((c) => (c.type === 'text' ? c.text.trim() : true))
+      && blocksPart[0]?.name === 'p') {
+      inlinePart = blocksPart[0].children || [];
+      blocksPart = blocksPart.slice(1);
+    }
+    out += para({ num: { numId, ilvl } }, marker + inlines(trimInline(inlinePart), ctx, runProps));
 
-    for (const b of blockKids) {
+    for (const b of blocksPart) {
       if (b.name === 'ul' || b.name === 'ol') {
         // A nested ordered list continues its parent's count one level deeper;
         // any other nested list starts a fresh numbering instance.
-        out += list(b, ctx, b.name === 'ol', ilvl + 1, ordered && b.name === 'ol' ? numId : 0);
+        out += list(b, ctx, b.name === 'ol', ilvl + 1, ordered && b.name === 'ol' ? numId : 0, runProps, width);
       } else {
-        out += blocks([b], ctx, null);
+        out += blocks([b], ctx, null, runProps, width);
       }
     }
   }
@@ -424,7 +441,9 @@ function cellGrid(rows, ctx) {
       for (let dr = 0; dr < rowspan; dr += 1) {
         if (!grid[r + dr]) grid[r + dr] = [];
         for (let dc = 0; dc < colspan; dc += 1) {
-          grid[r + dr][c + dc] = dr || dc ? { cont: true } : { cell, colspan, rowspan };
+          // A horizontal continuation is covered by `w:gridSpan` and needs no cell
+          // at all; a vertical one needs an empty `w:vMerge` cell in its own row.
+          grid[r + dr][c + dc] = dr || dc ? { cont: dc ? 'col' : 'row' } : { cell, colspan, rowspan };
         }
       }
       c += colspan;
@@ -433,12 +452,13 @@ function cellGrid(rows, ctx) {
   return grid;
 }
 
-function tableRow(slots, ctx, cols, style) {
+function tableRow(slots, ctx, cols, style, header, width) {
   let cells = '';
 
   for (let c = 0; c < cols; c += 1) {
     const slot = slots[c];
-    if (slot && slot.cont) { cells += '<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>'; continue; }
+    if (slot && slot.cont === 'col') continue;
+    if (slot && slot.cont === 'row') { cells += '<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>'; continue; }
     if (!slot) { cells += '<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr><w:p/></w:tc>'; continue; }
 
     // The spans were resolved (and clamped, and reported) once, while building the grid.
@@ -448,7 +468,7 @@ function tableRow(slots, ctx, cols, style) {
     const rPr = head ? { ...style, b: 1 } : style;
 
     const tcPr =
-      `<w:tcW w:w="${Math.floor(9360 / cols)}" w:type="dxa"/>` +
+      `<w:tcW w:w="${Math.floor(width / cols) * colspan}" w:type="dxa"/>` +
       (colspan > 1 ? `<w:gridSpan w:val="${colspan}"/>` : '') +
       (rowspan > 1 ? '<w:vMerge w:val="restart"/>' : '') +
       (head ? '<w:shd w:val="clear" w:color="auto" w:fill="D9D9D9"/>' : '') +
@@ -458,22 +478,27 @@ function tableRow(slots, ctx, cols, style) {
     // text turned `<td><p>a</p><p>b</p></td>` into "ab".
     const kids = cell.children || [];
     const content = kids.some((k) => k.type === 'element' && BLOCK.has(k.name))
-      ? blocks(kids, ctx, rPr) || '<w:p/>'
+      ? blocks(kids, ctx, null, rPr, Math.floor(width / cols) * colspan - 120) || '<w:p/>'
       : para(align ? { jc: align } : {}, inlines(trimInline(kids), ctx, rPr));
 
     cells += `<w:tc><w:tcPr>${tcPr}</w:tcPr>${content}</w:tc>`;
   }
 
-  return `<w:tr>${cells}</w:tr>`;
+  // `tblHeader` is what makes Word and LibreOffice repeat the header on a page
+  // break, and it is how the importer recognises `<thead>` rows as `<th>` cells.
+  return `<w:tr>${header ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${cells}</w:tr>`;
 }
 
-function table(node, ctx) {
+function table(node, ctx, width = 9360) {
   const rows = [];
+  const headerRows = new Set();
 
   for (const child of node.children || []) {
     if (isEl(child, 'tr')) rows.push(child);
     else if (isEl(child, 'thead') || isEl(child, 'tbody')) {
-      rows.push(...(child.children || []).filter((c) => isEl(c, 'tr')));
+      const group = (child.children || []).filter((c) => isEl(c, 'tr'));
+      if (isEl(child, 'thead')) for (const tr of group) headerRows.add(tr);
+      rows.push(...group);
     }
   }
 
@@ -487,8 +512,11 @@ function table(node, ctx) {
       .map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="auto"/>`).join('')
     + '</w:tblBorders>';
 
-  const colGrid = `<w:tblGrid>${'<w:gridCol/>'.repeat(cols)}</w:tblGrid>`;
-  const body = grid.map((slots) => tableRow(slots, ctx, cols, {})).join('');
+  // Explicit grid widths: Word infers them, LibreOffice draws a merged cell
+  // (`w:gridSpan`) as two columns when the grid itself has no widths.
+  const gridW = Math.floor(width / cols);
+  const colGrid = `<w:tblGrid>${`<w:gridCol w:w="${gridW}"/>`.repeat(cols)}</w:tblGrid>`;
+  const body = grid.map((slots, r) => tableRow(slots, ctx, cols, {}, headerRows.has(rows[r]), width)).join('');
 
   return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>${borders}</w:tblPr>${colGrid}${body}</w:tbl>`;
 }
@@ -499,7 +527,7 @@ function figure(node, ctx) {
   const cap = kids.find((c) => isEl(c, 'figcaption'));
   let out = para({ jc: 'center' }, img ? imageRun(img, ctx) : '');
 
-  if (cap) out += para({ jc: 'center' }, inlines(trimInline(cap.children || []), ctx, { i: 1 }));
+  if (cap) out += para({ style: 'Caption' }, inlines(trimInline(cap.children || []), ctx));
   // Anything else in the figure is ordinary block content, not layout noise:
   // dropping it would lose text (SPEC §8).
   out += blocks(kids.filter((c) => c !== img && c !== cap), ctx, null);
@@ -507,7 +535,7 @@ function figure(node, ctx) {
 }
 
 /** Blocks inside a paragraph context (li, blockquote) reuse the whole block walker. */
-function blocks(nodes, ctx, style) {
+function blocks(nodes, ctx, style, runProps = {}, width = 9360) {
   let out = '';
 
   for (let i = 0; i < nodes.length; i++) {
@@ -516,22 +544,22 @@ function blocks(nodes, ctx, style) {
     if (n.type === 'text') {
       const text = collapse(n.text).trim();
 
-      if (text) out += para({ style: style || 'Normal' }, run(text));
+      if (text) out += para({ style: style || 'Normal' }, run(text, rpr(runProps)));
       continue;
     }
 
     if (n.type !== 'element') continue; // HTML comments / doctype have no docx form
     const name = n.name;
 
-    if (HEADINGS.has(name)) { out += heading(n, ctx, name); continue; }
+    if (HEADINGS.has(name)) { out += heading(n, ctx, name, runProps); continue; }
 
     switch (name) {
-      case 'p': out += para({ style: style || 'Normal' }, inlines(trimInline(n.children || []), ctx)); break;
-      case 'blockquote': out += blocks(n.children || [], ctx, style || 'Quote'); break;
+      case 'p': out += para({ style: style || 'Normal' }, inlines(trimInline(n.children || []), ctx, runProps)); break;
+      case 'blockquote': out += blocks(n.children || [], ctx, style || 'Quote', runProps, width); break;
       case 'pre': out += codeBlock(n); break;
-      case 'ul': case 'ol': out += list(n, ctx, name === 'ol', 0); break;
+      case 'ul': case 'ol': out += list(n, ctx, name === 'ol', 0, 0, runProps, width); break;
       case 'table': {
-        out += table(n, ctx);
+        out += table(n, ctx, width);
         // Two adjacent tables would merge without an empty paragraph between them.
         const next = nodes[i + 1];
 
@@ -542,21 +570,21 @@ function blocks(nodes, ctx, style) {
       case 'hr': out += para({ hr: true }, ''); break;
       case 'figure': out += figure(n, ctx); break;
       case 'figcaption':
-        out += para({ jc: 'center' }, inlines(trimInline(n.children || []), ctx, { i: 1 }));
+        out += para({ style: 'Caption' }, inlines(trimInline(n.children || []), ctx, runProps));
         break;
       case 'img': out += para({ jc: 'center' }, imageRun(n, ctx)); break;
-      case 'section': case 'div': out += blocks(n.children || [], ctx, style); break;
+      case 'section': case 'div': out += blocks(n.children || [], ctx, style, runProps, width); break;
       case 'aside':
         if (!ctx.consumedAsides.has(n)) {
           // A thread without its anchor mark: Word comments anchor a range, so
           // the best faithful shape is a quote paragraph — say what was lost.
           if (n.attrs['data-thread']) ctx.warn(`thread ${n.attrs['data-thread']} has no anchor mark; exported as a quote paragraph`);
-          out += blocks(n.children || [], ctx, 'Quote');
+          out += blocks(n.children || [], ctx, 'Quote', runProps);
         }
         break;
       default:
         ctx.warn(`unsupported block <${name}> written as its text`);
-        out += blocks(n.children || [], ctx, style);
+        out += blocks(n.children || [], ctx, style, runProps);
     }
   }
 
@@ -579,13 +607,13 @@ function commentXml(aside, id, ctx) {
   const paras = (aside.children || []).filter((c) => isEl(c, 'p'));
   const first = paras[0] || aside;
   const author = first.attrs['data-author'] || aside.attrs['data-author'] || ctx.opts.author || 'Unknown';
-  const date = isoDate(first.attrs['data-at'] || aside.attrs['data-at'], FIXED_DATE);
+  const date = isoStamp(first.attrs['data-at'] || aside.attrs['data-at'], FIXED_DATE);
 
   const bodies = (paras.length ? paras : [aside]).map((p, i) => {
     const replyAuthor = i > 0 ? p.attrs['data-author'] : '';
     const lead = replyAuthor ? run(`${replyAuthor}: `, '<w:i/>') : '';
 
-    return para({ style: 'CommentText' }, lead + inlines(trimInline(p.children || []), ctx, { i: i > 0 }));
+    return para({ style: 'CommentText' }, lead + inlines(trimInline(p.children || []), ctx));
   }).join('');
 
   return { id, author, initials: initialsOf(author), date, xml: bodies };
@@ -756,9 +784,14 @@ function stylesXml(lang) {
     + '</w:docDefaults>'
     + styleDef('Normal', 'Normal', { default: true, basedOn: null })
     + [1, 2, 3, 4, 5, 6].map(heading).join('')
+    + styleDef('Caption', 'caption', {
+      next: 'Normal',
+      pPr: '<w:pPr><w:jc w:val="center"/><w:spacing w:before="40" w:after="120"/></w:pPr>',
+      rPr: '<w:i/><w:color w:val="404040"/><w:sz w:val="19"/><w:szCs w:val="19"/>',
+    })
     + styleDef('Quote', 'Quote', {
       next: 'Normal',
-      pPr: '<w:pPr><w:ind w:left="720"/><w:spacing w:after="120"/></w:pPr>',
+      pPr: '<w:pPr><w:spacing w:after="120"/><w:ind w:left="720"/></w:pPr>',
       rPr: '<w:i/><w:color w:val="404040"/>',
     })
     + styleDef('NeodocCode', 'Neodoc Code', {
@@ -791,14 +824,18 @@ function numberingXml(count, starts = new Map()) {
   const nums = Array.from({ length: count }, (_, i) => {
     const id = i + 1;
     const start = starts.get(id);
+    // Word/LibreOffice continue the count of an abstractNum across `w:num`
+    // instances unless the instance overrides the start; every ordered list does.
     return `<w:num w:numId="${id}"><w:abstractNumId w:val="${i === 0 ? 0 : 1}"/>`
-      + (start ? `<w:lvlOverride w:ilvl="0"><w:startOverride w:val="${start}"/></w:lvlOverride>` : '')
+      + (i === 0 ? '' : `<w:lvlOverride w:ilvl="0"><w:startOverride w:val="${start ?? 1}"/></w:lvlOverride>`)
       + '</w:num>';
   }).join('');
 
   return XML_DECL + `<w:numbering xmlns:w="${W}">`
-    + abstract(0, 'bullet', ['\u2022', '\u25cb', '\u25aa'])
-    + abstract(1, 'decimal', ['%1.', '%2.', '%3.'])
+    // Nine levels: Word documents reach ilvl 8, and a level with no definition
+    // makes LibreOffice fall back to a decimal marker.
+    + abstract(0, 'bullet', ['\u2022', '\u25cb', '\u25aa', '\u2022', '\u25cb', '\u25aa', '\u2022', '\u25cb', '\u25aa'])
+    + abstract(1, 'decimal', ['%1.', '%2.', '%3.', '%4.', '%5.', '%6.', '%7.', '%8.', '%9.'])
     + nums
     + '</w:numbering>';
 }
