@@ -6,11 +6,12 @@
 // (If the file was not canonical, the write normalizes it; the CLI says so.)
 
 import { chmodSync, closeSync, existsSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { isUtf8 } from 'node:buffer';
 import * as net from 'node:net';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { format, normalizeDocument, normalizeFragment, emitBlock, serialize } from './format.js';
 import { parse } from './parse.js';
-import { INLINE, descendants, isEl, parentOf, textOf, treeIndex } from './tree.js';
+import { INLINE, descendants, isEl, textOf, treeIndex } from './tree.js';
 import { lint } from './lint.js';
 import { THEME_CSS } from './theme.js';
 import { queryAll } from './select.js';
@@ -65,11 +66,12 @@ function isKnownFlag(token) {
  *  original bytes for good. */
 function readText(file, label = file) {
   const bytes = readFileSync(file);
-  const text = bytes.toString('utf8');
-  if (!Buffer.from(text, 'utf8').equals(bytes)) {
+  // `isUtf8` reads the bytes once; decoding and re-encoding to compare copied the
+  // whole file a second time on every command.
+  if (!isUtf8(bytes)) {
     throw new Error(`${label}: not valid UTF-8 — refusing to replace the undecodable bytes`);
   }
-  return text;
+  return bytes.toString('utf8');
 }
 
 const readStdin = () => readText(0, '<stdin>');
@@ -118,11 +120,13 @@ function docFrom(text, mode) {
   return { root, warnings };
 }
 
-function openDoc(file) {
+function openDoc(file, { serialize: wanted = true } = {}) {
   const raw = readText(file);
   const mode = hasStyle(raw) ? 'inline' : 'none';
   const doc = docFrom(raw, mode);
-  const text = serialize(doc.root);
+  // Read-only commands never look at `text`; building it costs a full serializer
+  // pass over the document. Mutating commands need `reformatted` for the message.
+  const text = wanted ? serialize(doc.root) : null;
   const html = doc.root.children.find((c) => isEl(c, 'html'));
   return {
     file,
@@ -134,7 +138,7 @@ function openDoc(file) {
     head: html.children.find((c) => isEl(c, 'head')),
     body: html.children.find((c) => isEl(c, 'body')),
     mode,
-    reformatted: text !== raw,
+    reformatted: wanted ? text !== raw : false,
   };
 }
 
@@ -181,8 +185,8 @@ function fragmentDoc(nodes, title) {
   return doc;
 }
 
-function inBody(doc, node) {
-  for (let p = node; p; p = parentOf(doc.root, p)) if (p === doc.head) return false;
+function inBody(doc, node, parents) {
+  for (let p = node; p; p = parents.parentOf(p)) if (p === doc.head) return false;
   return true;
 }
 
@@ -191,7 +195,10 @@ function bodyHits(doc, selector) {
   // "No match" is a document fact, not a usage error: SPEC §7 gives it exit 1,
   // the same as `get`. A selector that does not parse stays a usage error (2).
   if (!hits.length) { const e = new Error(`no element matches selector: ${selector}`); e.noMatch = true; throw e; }
-  const outside = hits.filter((h) => !inBody(doc, h.node));
+  // One parent map for all hits: asking `parentOf` per hit re-walked the whole
+  // tree for each of them, so `get p` on a 4 MB document spent a second here.
+  const parents = treeIndex(doc.root);
+  const outside = hits.filter((h) => !inBody(doc, h.node, parents));
   if (outside.length) throw new Error(`selector matched outside <body>: ${selector}`);
   return hits;
 }
@@ -290,7 +297,7 @@ function cmdNew(args) {
 function cmdGet(args) {
   const [file, selector] = args.positional;
   if (!file || !selector) return fail('get: usage: neodoc get FILE SELECTOR');
-  const doc = openDoc(file);
+  const doc = openDoc(file, { serialize: false });
   const hits = queryAll(doc.html, selector);
   if (args.flags.json) {
     const ix = treeIndex(doc.html);
@@ -693,7 +700,7 @@ async function cmdDocx(args) {
 function cmdHtml(args) {
   const [file] = args.positional;
   if (!file) return fail('html: usage: neodoc html FILE [-o OUT]');
-  const doc = openDoc(file);
+  const doc = openDoc(file, { serialize: false });
   inlineLocalImages(doc.body.children, dirname(resolve(file)));
   normalizeDocument(doc.root, [], { style: 'inline' });
   const text = serialize(doc.root);
@@ -714,7 +721,7 @@ async function cmdPdf(args) {
 async function convert(args, kind) {
   const [file] = args.positional;
   if (!file) return fail(`${kind}: usage: neodoc ${kind} FILE [-o OUT]`);
-  const doc = openDoc(file);
+  const doc = openDoc(file, { serialize: false });
   const target = outputPath(args.flags, kind === 'md'
     ? `${stripExt(file)}.md`
     : `${stripExt(file)}.${kind}`);
@@ -761,8 +768,8 @@ function metaOf(doc, name) {
 function cmdDiff(args) {
   const [aFile, bFile] = args.positional;
   if (!aFile || !bFile) return fail('diff: usage: neodoc diff FILE_A FILE_B [--markdown] [--json]');
-  const a = openDoc(aFile);
-  const b = openDoc(bFile);
+  const a = openDoc(aFile, { serialize: false });
+  const b = openDoc(bFile, { serialize: false });
   const ops = diffBodies(bodyBlocks(a.body), bodyBlocks(b.body));
   const asMarkdown = args.flags.markdown === true;
   const render = (node) => {
@@ -907,7 +914,8 @@ async function cmdBench(args) {
   const [file] = args.positional;
   if (!file) return fail('bench: usage: neodoc bench FILE [--rounds N]');
   const rounds = Number(args.flags.rounds ?? 15);
-  const raw = readFileSync(file, 'utf8');
+  const doc = openDoc(file);
+  const raw = doc.raw;
   const rows = [];
   const measure = async (label, fn) => {
     await fn();
@@ -922,7 +930,6 @@ async function cmdBench(args) {
   };
   await measure('fmt', () => format(raw, { style: 'none' }));
   await measure('lint', () => lint(raw));
-  const doc = openDoc(file);
   await measure('parse', () => parse(doc.text));
   await measure('get p', () => queryAll(doc.html, 'p'));
   const { toDocx } = await import('./docx.js');

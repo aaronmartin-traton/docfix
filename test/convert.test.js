@@ -13,6 +13,7 @@ import { toPdf } from '../src/pdf.js';
 import { toDocx } from '../src/docx.js';
 import { fromDocx } from '../src/docx-import.js';
 import { fromHtml } from '../src/html-import.js';
+import { measure } from '../src/pdf-fonts.js';
 import { privateAddress } from '../src/cli.js';
 
 const CLI = fileURLToPath(new URL('../bin/neodoc.js', import.meta.url));
@@ -602,4 +603,27 @@ test('DOCX sample: a real document survives import → export → import', async
   assert.match(text, /Calibri \(Body\) in font size 11/);
   assert.match(text, /Arial Black in 16 point/);
   assert.match(text, /blue/);
+});
+
+test('PDF: an unbreakable token is split inside the page, never off it', async () => {
+  const long = 'x'.repeat(400);
+  const { bytes } = await toPdf(bodyOf(`<!doctype html><html><head><title>t</title></head><body><p>${long}</p></body></html>`), {});
+  const latin = validatePdf(bytes);
+  const marks = placements(latin).filter((m) => /^x+$/.test(m.text));
+  assert.ok(marks.length > 1, 'the token was split');
+  for (const mark of marks) {
+    const end = mark.x + measure(mark.text, 'F1', 10.5);
+    assert.ok(end <= 595.28, `"${mark.text.slice(0, 8)}…" ends at ${end.toFixed(1)} on an A4 page`);
+  }
+  assert.equal(marks.map((m) => m.text).join(''), long);
+});
+
+test('PDF: Info carries the requested title, author and date', async () => {
+  const { bytes } = await toPdf(bodyOf('<!doctype html><html><head><title>t</title></head><body><p>x</p></body></html>'), {
+    title: 'Report', author: 'Ada', date: '2024-05-06T07:08:09Z',
+  });
+  const latin = validatePdf(bytes);
+  assert.match(latin, /\/Title \(Report\)/);
+  assert.match(latin, /\/Author \(Ada\)/);
+  assert.match(latin, /\/CreationDate \(D:20240506070809\)/);
 });

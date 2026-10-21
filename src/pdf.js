@@ -749,12 +749,10 @@ class Pdf {
 
     const chunks = [];
     let offset = 0;
-    const push = (part) => {
-      // A string is PDF syntax; a Uint8Array is a stream body.
-      const bytes = part instanceof Uint8Array ? part : latin1(part);
-      chunks.push(bytes);
-      offset += bytes.length;
-    };
+    // A string is PDF syntax (one byte per char in Latin-1); a Uint8Array is a
+    // stream body. Keep the strings until the end: converting every object header
+    // into its own tiny array was most of the serializer's allocations.
+    const push = (part) => { chunks.push(part); offset += part.length; };
     push('%PDF-1.4\n%');
     push(String.fromCharCode(0xe2, 0xe3, 0xcf, 0xd3));
     push('\n');
@@ -771,10 +769,13 @@ class Pdf {
     for (let id = 1; id < this.next; id++) push(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
     push(`trailer\n<< /Size ${this.next} /Root ${catalogId} 0 R /Info ${infoId} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
 
-    const totalBytes = chunks.reduce((n, c) => n + c.length, 0);
-    const out = new Uint8Array(totalBytes);
+    const out = new Uint8Array(offset);
     let at = 0;
-    for (const c of chunks) { out.set(c, at); at += c.length; }
+    for (const c of chunks) {
+      if (c instanceof Uint8Array) out.set(c, at);
+      else for (let i = 0; i < c.length; i++) out[at + i] = c.charCodeAt(i) & 0xff;
+      at += c.length;
+    }
     return out;
   }
 }

@@ -318,7 +318,11 @@ neodoc css
   `jc` → `data-align`); `drawing` → `img` with the media part as a `data:` URI;
   `hyperlink` relationships → `a`; `ins`/`del` → the same elements with author
   and date; `commentRangeStart/End` inside one paragraph → `mark` + `aside`
-  thread; ballot glyphs → `data-checked`; `NeodocCode` and `Preformatted Text`
+  thread; ballot glyphs → `data-checked`; `sdt`/`sdtContent` are transparent;
+  `mc:AlternateContent` is read once, from its fallback; paragraph-level
+  `w:ins`/`w:del` become the inline mark inside each paragraph; `w:tab`,
+  `w:noBreakHyphen`, `w:softHyphen` and the common Wingdings list bullets are
+  mapped, and any other symbol is reported; `NeodocCode` and `Preformatted Text`
   paragraphs → one `pre`; `Title` → `h1`; `Caption` → `figcaption`; `Quote`/
   `Block Quotation` → `blockquote`; character styles (`Strong`, `Emphasis`,
   `Source Text`, …) resolve through `basedOn`. A paragraph's `jc` is lifted to

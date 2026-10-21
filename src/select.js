@@ -290,6 +290,33 @@ const isBareBody = (sel) =>
     return c.tag === 'body' && c.id === null && !c.attrs.length && !c.pseudos.length;
   })();
 
+/** A selector that is exactly one tag (`p`, `*`): matchable without an index. */
+function simpleTag(sel) {
+  if (sel.groups.length !== 1 || sel.groups[0].length !== 1) return '';
+  const c = sel.groups[0][0].compound;
+  return c.tag && c.id === null && !c.attrs.length && !c.pseudos.length ? c.tag : '';
+}
+
+/** Tags in document order, with the parent and child index `hit` would report. */
+function simpleMatches(root, tag, firstOnly = false) {
+  const out = [];
+  const walk = (parent) => {
+    const kids = parent.children || [];
+    for (let i = 0; i < kids.length; i++) {
+      const child = kids[i];
+      if (child.type !== 'element') continue;
+      if (tag === '*' || child.name === tag) {
+        out.push({ node: child, parent, index: i });
+        if (firstOnly) return true;
+      }
+      if (walk(child) && firstOnly) return true;
+    }
+    return false;
+  };
+  walk(root);
+  return out;
+}
+
 function hit(node, idx) {
   const parent = idx.parent.get(node) ?? null;
   return { node, parent, index: parent ? siblingsOf(idx, parent).index.get(node) ?? -1 : -1 };
@@ -301,6 +328,8 @@ function hit(node, idx) {
  */
 export function queryAll(root, selectorText) {
   const sel = selectorText && selectorText.groups ? selectorText : parseSelector(selectorText);
+  const tag = simpleTag(sel);
+  if (tag && !isBareBody(sel)) return simpleMatches(root, tag);
   const idx = buildIndex(root);
   const out = [];
   if (isBareBody(sel)) {
@@ -325,6 +354,8 @@ export function queryAll(root, selectorText) {
 export function query(root, selectorText) {
   const sel = selectorText && selectorText.groups ? selectorText : parseSelector(selectorText);
   if (isBareBody(sel)) return queryAll(root, sel)[0] || null;
+  const tag = simpleTag(sel);
+  if (tag) return simpleMatches(root, tag, true)[0] ?? null;
   const idx = buildIndex(root);
   for (const node of descendants(root)) {
     if (!isEl(node)) continue;

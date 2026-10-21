@@ -175,8 +175,19 @@ export function treeIndex(root) {
   const parents = new Map();
   const seen = new Set();
   const dupes = new Set();
+  // Same-tag position and total per parent, so building 11 000 paths does not
+  // filter the body's 11 000 children once per path (that was quadratic).
+  const positions = new Map();
+  const totals = new Map();
   const visit = (node, parent) => {
     if (parent) parents.set(node, parent);
+    if (parent && node.type === 'element') {
+      let group = totals.get(parent);
+      if (!group) { group = new Map(); totals.set(parent, group); }
+      const at = group.get(node.name) ?? 0;
+      group.set(node.name, at + 1);
+      positions.set(node, at);
+    }
     const id = node.type === 'element' && node.attrs && node.attrs.id;
     if (id) {
       if (seen.has(id)) dupes.add(id);
@@ -188,17 +199,17 @@ export function treeIndex(root) {
   return {
     dupes,
     parentOf: (node) => parents.get(node) ?? null,
-    pathOf: (target) => pathWith(root, target, parents, dupes),
+    pathOf: (target) => pathWith(root, target, parents, dupes, positions, totals),
   };
 }
 
-function pathWith(root, target, parents, dupes) {
+function pathWith(root, target, parents, dupes, positions, totals) {
   const parts = [];
   let node = target;
   while (node && node !== root) {
     const parent = parents.get(node);
     if (!parent) break;
-    const sameTag = (parent.children || []).filter((c) => isEl(c) && c.name === node.name);
+    const sameTag = totals.get(parent)?.get(node.name) ?? 1;
     let seg = node.name;
     // A tag that occurs once among its siblings needs no positional suffix, so
     // `body` stays `body`; only genuinely ambiguous siblings get indexed.
@@ -206,7 +217,7 @@ function pathWith(root, target, parents, dupes) {
     // match, or the selector would not parse), so those fall back to a position.
     const id = node.attrs && node.attrs.id;
     if (id && !dupes.has(id) && idIsAddressable(id)) seg += `#${id}`;
-    else if (sameTag.length > 1) seg += `:nth-of-type(${sameTag.indexOf(node) + 1})`;
+    else if (sameTag > 1) seg += `:nth-of-type(${(positions.get(node) ?? 0) + 1})`;
     parts.unshift(seg);
     node = parent;
   }

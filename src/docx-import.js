@@ -226,8 +226,12 @@ export function parseXml(src) {
 const el = (name, attrs, children) => ({ type: 'element', name, attrs: attrs || {}, children: children || [] });
 const textNode = (text) => ({ type: 'text', text });
 const kids = (node, name) => (node?.children || []).filter((c) => c.type === 'element' && c.name === name);
-const kid = (node, name) => kids(node, name)[0] ?? null;
-const has = (node, name) => kids(node, name).length > 0;
+/** First child with that name; no array for the common "is it there" question. */
+function kid(node, name) {
+  for (const c of node?.children || []) if (c.type === 'element' && c.name === name) return c;
+  return null;
+}
+const has = (node, name) => kid(node, name) !== null;
 const val = (node, name) => kid(node, name)?.attrs.val;
 
 function descendants(node, name, out = []) {
@@ -240,7 +244,14 @@ function descendants(node, name, out = []) {
 }
 
 const firstDeep = (node, name) => descendants(node, name)[0] ?? null;
-const textOf = (node) => (node?.children || []).map((c) => (c.type === 'text' ? c.text : textOf(c))).join('');
+function textOf(node) {
+  const kids = node?.children;
+  if (!kids || !kids.length) return '';
+  if (kids.length === 1) return kids[0].type === 'text' ? kids[0].text : textOf(kids[0]);
+  let out = '';
+  for (const c of kids) out += c.type === 'text' ? c.text : textOf(c);
+  return out;
+}
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -550,6 +561,22 @@ function runNodes(run, ctx, base = {}) {
         break;
       }
       case 'noBreakHyphen': out.push(textNode('-')); break;
+      case 'softHyphen': out.push(textNode('\u00ad')); break;
+      case 'sym': {
+        // Wingdings and Symbol glyphs are font-encoded, not Unicode. The common
+        // list bullets have an unambiguous mapping; anything else is reported.
+        const code = parseInt(String(c.attrs.char || ''), 16);
+        const map = { 0xf0b7: '\u2022', 0xf0a7: '\u25aa', 0xf0d8: '\u27a2', 0xb7: '\u00b7' };
+        if (map[code]) out.push(textNode(map[code]));
+        else if (!ctx.symWarned) { ctx.symWarned = true; ctx.warn(`symbol character 0x${code.toString(16)} is not imported`); }
+        break;
+      }
+      case 'AlternateContent': {
+        const pick = (c.children || []).find((x) => x.name === 'Fallback')
+          || (c.children || []).find((x) => x.name === 'Choice');
+        if (pick) out.push(...inlineChildren(pick, ctx, base));
+        break;
+      }
       case 'footnoteReference': out.push(noteMarker('footnote', c.attrs.id, ctx)); break;
       case 'endnoteReference': out.push(noteMarker('endnote', c.attrs.id, ctx)); break;
       default: break;
@@ -654,7 +681,10 @@ function paragraphNode(p, ctx) {
   const content = inlineOf(p, ctx);
 
   if (!textOf(p).trim() && kids(pPr, 'pBdr').length) return el('hr', {}, []);
-  if (!content.some((c) => c.type === 'element' && c.name === 'img') && !textOf(p).trim()) return null;
+  // A symbol has no `w:t`, so the paragraph's *content* decides emptiness: a
+  // Wingdings bullet is a character even though the XML holds no text run.
+  const meaningful = content.some((c) => (c.type === 'text' ? c.text.trim() !== '' : true));
+  if (!meaningful && !textOf(p).trim()) return null;
 
   if (cls.heading) return el(`h${cls.heading}`, {}, content);
   if (cls.title) return el('h1', {}, content);
@@ -848,6 +878,34 @@ function blockNodes(nodes, ctx) {
       }
       case 'tbl': flushPre(); resetLists(); out.push(tableNode(node, ctx)); break;
       case 'sdt': case 'sdtContent': flushPre(); resetLists(); out.push(...blockNodes(node.children || [], ctx)); break;
+      case 'AlternateContent': {
+        // mc:Choice and mc:Fallback carry the same object twice; the fallback is
+        // the representation every consumer can read. Take exactly one.
+        const pick = (node.children || []).find((c) => c.name === 'Fallback')
+          || (node.children || []).find((c) => c.name === 'Choice');
+        flushPre(); resetLists();
+        if (pick) out.push(...blockNodes(pick.children || [], ctx));
+        break;
+      }
+      case 'ins': case 'del': {
+        // A paragraph-level revision wraps whole paragraphs. The model's marks are
+        // inline, so the change mark goes inside each block instead of vanishing.
+        flushPre(); resetLists();
+        const attrs = {};
+        if (node.attrs.author) attrs['data-author'] = node.attrs.author;
+        const at = canonicalDate(node.attrs.date);
+        if (at) attrs['data-at'] = at;
+        for (const block of blockNodes(node.children || [], ctx)) {
+          if (block.type === 'element' && (block.name === 'p' || /^h[1-6]$/.test(block.name))) {
+            block.children = [el(node.name, attrs, block.children)];
+            out.push(block);
+          } else {
+            ctx.warn(`a tracked change around <${block.name}> is imported as plain content`);
+            out.push(block);
+          }
+        }
+        break;
+      }
       case 'sectPr': break;
       default: break;
     }
@@ -867,7 +925,8 @@ export async function fromDocx(bytes, opts = {}) {
   loadComments(ctx);
   loadNotes(ctx);
 
-  const doc = parseXml(ctx.read('word/document.xml'));
+  const documentXml = ctx.read('word/document.xml');
+  const doc = parseXml(documentXml);
   const body = firstDeep(doc, 'body');
   if (!body) throw new Error('not a Word document (no word/document.xml body)');
 
@@ -900,14 +959,18 @@ export async function fromDocx(bytes, opts = {}) {
   if (furniture.length) {
     ctx.warn(`headers and footers are not imported (${furniture.slice(0, 2).join('; ')}${furniture.length > 2 ? `; +${furniture.length - 2} more` : ''})`);
   }
+  // Two full-document scans for fields, on a tree that can be megabytes. The raw
+  // XML is already in memory; ask it first, so a fieldless document pays nothing.
   const fields = new Set();
-  for (const n of descendants(doc, 'instrText')) {
-    const code = String(textOf(n)).trim().split(/\s+/)[0];
-    if (code) fields.add(code);
-  }
-  for (const n of descendants(doc, 'fldSimple')) {
-    const code = String(n.attrs?.instr || '').trim().split(/\s+/)[0];
-    if (code) fields.add(code);
+  if (/<w:(?:instrText|fldSimple)[\s>]/.test(documentXml)) {
+    for (const n of descendants(doc, 'instrText')) {
+      const code = String(textOf(n)).trim().split(/\s+/)[0];
+      if (code) fields.add(code);
+    }
+    for (const n of descendants(doc, 'fldSimple')) {
+      const code = String(n.attrs?.instr || '').trim().split(/\s+/)[0];
+      if (code) fields.add(code);
+    }
   }
   if (fields.size) {
     ctx.warn(`fields keep their computed text; instructions are not kept (${[...fields].slice(0, 4).join(', ')})`);

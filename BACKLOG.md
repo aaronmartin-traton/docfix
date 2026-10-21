@@ -1,5 +1,51 @@
 # Backlog
 
+## The 2026-10-21 performance round (published calibration + hill climb)
+
+Published office-suite numbers used as calibration: Word opens a 500-page DOCX in
+7-12 s; LibreOffice converts ordinary real-world DOCX at ~3.55 s/document
+single-threaded, 2.6 MB/221 pages in ~0.76 s warm, and a cold CLI conversion in
+~285 ms. This project's 300 KB / 4 MB source (1,588-page PDF) converts in ~1.1 s
+cold (import 666 ms, PDF 417 ms); the same file takes LibreOffice 40.6 s to PDF.
+The 16-document DOCX corpus converts in 0.93 s end-to-end cold (vs 1.55 s for one
+LibreOffice batch), 56-78 ms per file using separate processes.
+
+Four hotspots were measured with `--cpu-prof` and fixed; each change is kept only
+where the benchmark moved:
+
+- `queryAll('p')` built a parent index for the whole tree before matching. A
+  one-tag selector now walks with its own parent index: 52 ms -> 4 ms on 11 000
+  paragraphs, and `get p` end-to-end 1 079 ms -> 383 ms.
+- Path building filtered a parent's children once per path *level and hit*:
+  11 000 sibling sections made `get p` quadratic. `treeIndex` now records each
+  element's same-tag position while it already walks: path building 555 ms ->
+  7 ms.
+- `bodyHits` asked `parentOf` (a full tree walk) for every hit. One parent map
+  per command: O(hits x tree) -> O(tree + hits).
+- `fromDocx` scanned the whole XML tree twice for fields in documents with none,
+  decoded `word/document.xml` twice, and `kid`/`textOf` allocated an array per
+  call. Fieldless documents now pay a string test, the XML is decoded once:
+  import 506 ms -> 435 ms on the 4 MB source.
+- The CLI decoded UTF-8 twice per read and serialized every read-only command's
+  tree that only `fmt`/`save` used; `isUtf8` and a `serialize: false` open remove
+  both. PDF assembly also stops allocating a byte array per object header.
+
+## The 2026-10-21 conformance round (official suites)
+
+Compared our tests with CommonMark/cmark-gfm spec suites, html5lib-tokenizer and
+WPT tree-construction, the Open XML SDK asset corpus, POI/LibreOffice OOXML
+fixtures, qpdf/veraPDF/PDF.js corpora. Added `test/docx-import.test.js` with a
+store-only OPC builder: paragraph-level revisions, content controls,
+`mc:AlternateContent` read once from its fallback, tabs, no-break/soft hyphens,
+Wingdings bullets, footnotes/Notes and cached field results. Added PDF tests for
+long-token splitting, `data-align` and Info metadata.
+
+Deliberate non-goals, now explicit: the Markdown reader is a documented GFM
+subset (no full CommonMark delimiter-stack conformance), the HTML parser is a
+tolerant vocabulary parser (no adoption-agency/foster-parenting tree
+construction), the PDF is untagged PDF 1.4 (no PDF/A or PDF/UA claim), and OOXML
+is checked with `xmllint` + LibreOffice rather than the .NET Open XML SDK.
+
 ## The 2026-10-21 conversion round (four adversarial agents)
 
 **Shipped.** `neodoc pdf` (zero-dependency PDF 1.4 writer: A4, base-14 fonts,
