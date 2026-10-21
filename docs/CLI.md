@@ -119,9 +119,13 @@ good conformance check.
 `vMerge`, shading as `<th>`), images, hyperlinks, `ins`/`del`, comment anchors
 (same-paragraph), task markers, code styled `NeodocCode` → `<pre>`, footnotes
 and endnotes (as `[n]` markers plus a Notes section), and Word's `Title`,
-`Caption`, `Quote` and character styles. What Word cannot express
-(cross-paragraph comment anchors, fields, text boxes) is reported, never
-silently dropped. A roman/alpha list becomes a decimal `ol` with a warning.
+`Caption`, `Quote` and character styles, and paragraph alignment lifted to
+`td`/`th[data-align]`. What a flowing document cannot express is reported,
+never silently dropped: page headers and footers, embedded objects, field
+instructions (the computed text is kept), text boxes, cross-paragraph comment
+anchors, roman/alpha lists and multi-level list labels. Presentation is not
+carried: table and column widths, row heights, vertical cell alignment, fonts
+and colours.
 
 **→ pdf**: A4, base-14 fonts (nothing embedded), headings, lists, tables with
 colspan/rowspan, code blocks, images (PNG/JPEG, alpha as a soft mask), link

@@ -52,6 +52,18 @@ section grouping and element ids; Word comment threads are flat and resolved
 state is not representable; `data:` non-image URLs, `file:` and `blob:` are
 refused by the HTML importer.
 
+**DOCX corpus survey (2026-10-21).** `test/fixtures/docx/` now holds 16 real
+documents from Apache POI's and python-docx's test corpora (provenance and
+licences in its README). Converting them found and fixed: a table cell's
+paragraphs were joined with spaces, so a column of values printed as one
+wrapped run; cell alignment (`jc`) was dropped when a single paragraph was
+inlined; and page headers/footers, embedded objects and field instructions were
+discarded without a word. All three are now reported. Remaining presentation
+losses (table/column widths, row heights, vertical cell alignment, fonts) are
+in SPEC §8. Every document imports in 31–42 ms and exports to PDF in 22–42 ms;
+`qpdf --check` passes on all 16 PDFs, and the table-heavy handout round-trips
+through docx back into LibreOffice with its grid intact.
+
 **php2shell (CVE-2026-109618 / CVE-2026-109619, 2026-10-21): not applicable.**
 Both are memory-safety bugs in the PHP interpreter (PHP-FPM, mod_php, php-cgi,
 FrankenPHP, LiteSpeed); they are fixed by updating PHP itself. This project

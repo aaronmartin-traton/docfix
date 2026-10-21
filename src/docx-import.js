@@ -374,7 +374,9 @@ function loadNumbering(ctx) {
     for (const lvl of kids(an, 'lvl')) {
       const ilvl = Number(lvl.attrs.ilvl ?? 0);
       const fmt = val(lvl, 'numFmt') || 'decimal';
-      levels.set(ilvl, { ordered: fmt !== 'bullet', fmt, start: Number(val(lvl, 'start') ?? 1) });
+      levels.set(ilvl, {
+        ordered: fmt !== 'bullet', fmt, start: Number(val(lvl, 'start') ?? 1), text: val(lvl, 'lvlText') || '',
+      });
     }
     abstracts.set(id, levels);
   }
@@ -389,7 +391,8 @@ function loadNumbering(ctx) {
       const startOverride = Number(val(override, 'startOverride'));
       const start = Number.isFinite(startOverride) ? startOverride : prev.start;
       const fmt = lvl ? (val(lvl, 'numFmt') || 'decimal') : (prev.fmt || 'decimal');
-      levels.set(ilvl, { ordered: fmt !== 'bullet', fmt, start });
+      const text = lvl ? (val(lvl, 'lvlText') || prev.text || '') : (prev.text || '');
+      levels.set(ilvl, { ordered: fmt !== 'bullet', fmt, start, text });
     }
     ctx.nums.set(id, levels);
   }
@@ -682,12 +685,17 @@ function unwrapBold(nodes) {
 
 function cellContent(tc, ctx) {
   const blocks = blockNodes(tc.children || [], ctx);
+  // Alignment is a property of the cell in Neodoc: lifting it from the paragraphs
+  // keeps `<td data-align="center">€</td>` inline-shaped instead of turning every
+  // aligned cell into `<td><p data-align="center">…</p></td>`.
+  const aligns = blocks.map((b) => (b.type === 'element' ? b.attrs?.['data-align'] : undefined)).filter(Boolean);
+  const align = aligns.length && aligns.every((a) => a === aligns[0]) ? aligns[0] : '';
   // A single paragraph becomes inline content: that is the shape `neodoc` uses for
   // `td`/`th`, and it keeps the cell's text on one canonical line. Anything else
   // (two paragraphs, a list, a nested table) stays a block sequence — filtering
   // paragraphs out by name used to delete a nested table silently.
-  if (blocks.length === 1 && blocks[0].name === 'p') return blocks[0].children;
-  return blocks;
+  const content = blocks.length === 1 && blocks[0].name === 'p' ? blocks[0].children : blocks;
+  return { content, align };
 }
 
 function tableNode(tbl, ctx) {
@@ -723,7 +731,8 @@ function tableNode(tbl, ctx) {
       // table styles use); without it a `<th>` would come back as a bold `<td>`.
       const shaded = String(kid(tcPr, 'shd')?.attrs.fill || '').toUpperCase() === 'D9D9D9';
       const tag = header || shaded ? 'th' : 'td';
-      const content = cellContent(tc, ctx);
+      const { content, align } = cellContent(tc, ctx);
+      if (align && !attrs['data-align']) attrs['data-align'] = align;
       const slot = { tag, attrs, content: tag === 'th' ? unwrapBold(content) : content, colspan, rowspan: 1 };
       grid[r][c] = slot;
       c += colspan;
@@ -754,6 +763,14 @@ function makeList(numId, ilvl, ctx) {
   if (ordered && level?.fmt && !['decimal', 'decimalZero'].includes(level.fmt) && !ctx.numWarned?.has(numId)) {
     (ctx.numWarned ??= new Set()).add(numId);
     ctx.warnings.push(`list numbering "${level.fmt}" becomes decimal (the format has one counter style)`);
+  }
+  // `%1.` is one number; `%1.%2.` and `NEW-%1-FORMAT` are labels this document
+  // model cannot compose (a level is one counter with one style).
+  const label = level?.text || '';
+  const simple = /^%\d+[.)]?$/.test(label);
+  if (ordered && label && !simple && !ctx.labelWarned?.has(numId)) {
+    (ctx.labelWarned ??= new Set()).add(numId);
+    ctx.warnings.push(`list label "${label}" becomes one number per level`);
   }
   return el(ordered ? 'ol' : 'ul', attrs, []);
 }
@@ -853,6 +870,52 @@ export async function fromDocx(bytes, opts = {}) {
   const doc = parseXml(ctx.read('word/document.xml'));
   const body = firstDeep(doc, 'body');
   if (!body) throw new Error('not a Word document (no word/document.xml body)');
+
+  // Page furniture and embedded objects have no place in a flowing document; say
+  // what is not coming across instead of returning a document that looks complete.
+  const furniture = [];
+  for (const name of ctx.files.keys()) {
+    const m = /^word\/(header|footer)\d*\.xml$/.exec(name);
+    if (!m) continue;
+    const part = parseXml(ctx.read(name));
+    const plain = (n) => {
+      if (n.type === 'text') return n.text;
+      if (n.type === 'element' && (n.name === 'tab' || n.name === 'ptab')) return ' ';
+      return (n.children || []).map(plain).join('');
+    };
+    const paras = [];
+    (function walk(n) {
+      if (n.name === 'p') {
+        const t = plain(n).replace(/\s+/g, ' ').trim();
+        if (t) paras.push(t);
+        return;
+      }
+      for (const c of n.children || []) if (c.type === 'element') walk(c);
+    })(part);
+    if (paras.length) {
+      const text = paras.join(' / ');
+      furniture.push(`${m[1]}: ${text.slice(0, 100)}${text.length > 100 ? '…' : ''}`);
+    }
+  }
+  if (furniture.length) {
+    ctx.warn(`headers and footers are not imported (${furniture.slice(0, 2).join('; ')}${furniture.length > 2 ? `; +${furniture.length - 2} more` : ''})`);
+  }
+  const fields = new Set();
+  for (const n of descendants(doc, 'instrText')) {
+    const code = String(textOf(n)).trim().split(/\s+/)[0];
+    if (code) fields.add(code);
+  }
+  for (const n of descendants(doc, 'fldSimple')) {
+    const code = String(n.attrs?.instr || '').trim().split(/\s+/)[0];
+    if (code) fields.add(code);
+  }
+  if (fields.size) {
+    ctx.warn(`fields keep their computed text; instructions are not kept (${[...fields].slice(0, 4).join(', ')})`);
+  }
+  const embedded = [...ctx.files.keys()].filter((name) => name.startsWith('word/embeddings/'));
+  if (embedded.length) {
+    ctx.warn(`${embedded.length} embedded object${embedded.length === 1 ? '' : 's'} not imported (no representation): ${embedded[0].split('/').pop()}`);
+  }
 
   const nodes = blockNodes(body.children || [], ctx).filter(Boolean);
   // A Word caption is the paragraph after its picture; re-attach it so the

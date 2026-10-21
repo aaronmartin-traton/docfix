@@ -297,7 +297,7 @@ test('docx ← word processor: character styles and named paragraph styles map',
   assert.match(out, /<blockquote>\s*<p>Quoted line\.<\/p>\s*<\/blockquote>/);
   assert.match(out, /<pre>let x = 1;/);
   assert.match(out, /<ol start="2">/);
-  assert.match(out, /<th>Key<\/th>/);
+  assert.match(out, /<th data-align="center">Key<\/th>/);
 });
 
 test('HTML import refuses executable schemes, including an embedded tab', () => {
@@ -483,4 +483,123 @@ test('HTML import repairs inconsistent table grids (all columns start somewhere)
   // The 2-cell row is padded to the grid, so no column is left without a cell.
   assert.match(out, /<tr>\s*<td>a<\/td>\s*<td>b<\/td>\s*<td><\/td>\s*<\/tr>/);
   assert.doesNotMatch(out, /<tr>\s*<\/tr>/);
+});
+
+// ------------------------------------------------- public DOCX sample corpus
+// Vendored from Apache POI's test data (Apache-2.0) and python-docx (MIT); see
+// test/fixtures/docx/README.md. They are real Word/LibreOffice documents rather
+// than documents this project wrote, which is what makes them useful.
+
+const sample = (name) => readFileSync(new URL(`./fixtures/docx/${name}.docx`, import.meta.url));
+
+/** Tokens with their baseline, so "a new paragraph" can be told from "a space". */
+function placements(latin) {
+  const out = [];
+  const unescape = (s) => s.replace(/\\([0-7]{1,3}|.)/g, (all, esc) => (/^[0-7]+$/.test(esc)
+    ? String.fromCharCode(parseInt(esc, 8))
+    : esc === 'n' ? '\n' : esc));
+  for (const m of latin.matchAll(/BT [^]*? Tj ET/g)) {
+    const t = /1 0 0 1 (-?[\d.]+) (-?[\d.]+) Tm \(((?:[^()\\]|\\.)*)\) Tj/.exec(m[0]);
+    if (t) out.push({ x: Number(t[1]), y: Number(t[2]), text: unescape(t[3]) });
+  }
+  return out;
+}
+
+test('DOCX samples: every real-world file imports to canonical text', async () => {
+  const names = ['SampleDoc', 'FieldCodes', 'FldSimple', 'Numbering', 'ComplexNumberedLists',
+    'TestTableColumns', 'TestTableCellAlign', 'IllustrativeCases', 'blk-inner-content',
+    'having-images', 'Headers', 'FancyFoot', 'EmbeddedDocument', 'ExternalEntityInText',
+    'Styles', 'python-docx-test'];
+  for (const name of names) {
+    const { nodes, title, warnings } = await fromDocx(sample(name));
+    assert.ok(Array.isArray(nodes), `${name}: returns body nodes`);
+    // A document whose whole content is a page header has no body; it must say so.
+    if (!nodes.length) assert.ok(warnings.length, `${name}: an empty body explains itself`);
+    assert.ok(title.length > 0, `${name}: has a title`);
+    const once = serialize({ children: normalizeFragment(serialize({ children: nodes })).nodes });
+    const twice = serialize({ children: normalizeFragment(once).nodes });
+    assert.equal(twice, once, `${name}: formatting is idempotent`);
+    for (const w of warnings) {
+      assert.ok([...w].every((c) => c.charCodeAt(0) >= 32), `${name}: no control characters in warnings`);
+    }
+  }
+});
+
+test('DOCX samples: field results are imported, instructions are not', async () => {
+  const back = await fromDocx(sample('FieldCodes'));
+  const text = textOf(back.nodes).replace(/\s+/g, ' ');
+  assert.match(text, /ANTONI/);
+  assert.match(text, /16 June 2010/);
+  assert.doesNotMatch(text, /AUTHOR|CREATEDATE|MERGEFORMAT/);
+  assert.match(back.warnings.join(' | '), /fields keep their computed text; instructions are not kept \(AUTHOR, CREATEDATE\)/);
+  const simpleDoc = await fromDocx(sample('FldSimple'));
+  assert.match(simpleDoc.warnings.join(' | '), /\(FILENAME\)/);
+  const simple = textOf(simpleDoc.nodes);
+  assert.match(simple, /FldSimple\.docx/, 'a FILENAME field keeps its cached result');
+  assert.doesNotMatch(simple, /FILENAME/);
+});
+
+test('DOCX samples: table cells keep their paragraphs, alignment and grid', async () => {
+  const back = await fromDocx(sample('IllustrativeCases'));
+  const out = serialize({ children: back.nodes });
+  assert.equal((out.match(/<table>/g) || []).length, 8);
+  assert.match(out, /<td data-align="center"><strong>2006<\/strong><\/td>/);
+
+  const { bytes } = await toPdf(bodyOf(`<!doctype html><html><head><title>t</title></head><body>${out}</body></html>`), {});
+  const latin = validatePdf(bytes);
+  const marks = placements(latin);
+  const at = (s) => marks.filter((m) => m.text === s);
+  const income = at('Gross');
+  const band = at('Standard');
+  assert.ok(income.length && band.length, 'both labels are drawn');
+  assert.notEqual(income[0].y, band[0].y, 'two paragraphs in a cell are two lines, not one');
+  assert.ok(at('17,542').length >= 2, 'the values are drawn');
+});
+
+test('PDF: a table cell honors data-align', async () => {
+  const cell = (attrs, text) => `<td${attrs}>${text}</td>`;
+  const { bytes } = await toPdf(bodyOf(`<!doctype html><html><head><title>t</title></head><body>`
+    + '<table><tr>' + cell('', 'x') + cell('', 'x') + '</tr>'
+    + '<tr>' + cell(' data-align="center"', 'x') + cell(' data-align="center"', 'x') + '</tr>'
+    + '</table></body></html>'), {});
+  const marks = placements(validatePdf(bytes)).filter((m) => m.text === 'x');
+  assert.ok(marks.length >= 4, 'all four cells are drawn');
+  const firstRow = marks.slice(0, 2);
+  const secondRow = marks.slice(2, 4);
+  assert.ok(secondRow[0].x > firstRow[0].x, 'a centered cell starts further right than a left one');
+});
+
+test('DOCX samples: content that cannot come across is reported, not dropped quietly', async () => {
+  const headers = await fromDocx(sample('Headers'));
+  assert.match(headers.warnings.join(' | '), /headers and footers are not imported \(header: Section 3/);
+  const foot = await fromDocx(sample('FancyFoot'));
+  assert.match(foot.warnings.join(' | '), /footer: .*everything Page 2/);
+  const embed = await fromDocx(sample('EmbeddedDocument'));
+  assert.match(embed.warnings.join(' | '), /embedded object not imported/);
+  const nums = await fromDocx(sample('Numbering'));
+  assert.match(nums.warnings.join(' | '), /lowerLetter" becomes decimal/);
+  assert.match(nums.warnings.join(' | '), /list label "%1\.%2\." becomes one number per level/);
+});
+
+test('DOCX sample: an external entity is text, never resolved or fetched', async () => {
+  const back = await fromDocx(sample('ExternalEntityInText'));
+  const out = serialize({ children: back.nodes });
+  assert.match(out, /&amp;testent;/);
+  assert.doesNotMatch(out, /poi\.apache\.org|Apache Software Foundation/);
+});
+
+test('DOCX sample: images become data URIs and stay in the document', async () => {
+  const out = serialize({ children: (await fromDocx(sample('having-images'))).nodes });
+  assert.match(out, /<img [^>]*src="data:image\/png;base64,/);
+  assert.equal((out.match(/<img /g) || []).length, 5, 'every image placement is present');
+});
+
+test('DOCX sample: a real document survives import → export → import', async () => {
+  const first = await fromDocx(sample('SampleDoc'));
+  const body = bodyOf(`<!doctype html><html><head><title>t</title></head><body>${serialize({ children: first.nodes })}</body></html>`);
+  const again = await fromDocx(await toDocx(body, { resolveImage: () => null }));
+  const text = textOf(again.nodes).replace(/\s+/g, ' ');
+  assert.match(text, /Calibri \(Body\) in font size 11/);
+  assert.match(text, /Arial Black in 16 point/);
+  assert.match(text, /blue/);
 });

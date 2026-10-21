@@ -195,6 +195,9 @@ class Pdf {
     for (const line of lines) {
       while (line.length && line[line.length - 1].space) line.pop();
     }
+    // A `<br>` at the end of a paragraph is a break before nothing; it must not
+    // become an empty line (in a table cell that is a phantom extra row line).
+    while (lines.length > 1 && lines[lines.length - 1].length === 0) lines.pop();
     return lines;
   }
 
@@ -450,28 +453,40 @@ class Pdf {
     const cellSegments = (cell) => {
       const st = { size, bold: cell.name === 'th', italic: false, mono: false, color: INK };
       const out = [];
-      const gap = () => {
+      // A block in a cell is a paragraph boundary, which is a line: joining two
+      // labels with a space ("Gross Income Standard Rate Band") turns one value
+      // per line into a wrapped run, and the source read as a table.
+      const line = () => {
         const last = out[out.length - 1];
-        if (out.length && !last?.br && !(last?.text || '').endsWith(' ')) out.push({ ...st, text: ' ' });
+        if (out.length && !last?.br) out.push({ ...st, br: true });
       };
       const walk = (nodes) => {
         for (const n of nodes || []) {
           if (n.type === 'text') { out.push({ ...st, text: n.text }); continue; }
           if (n.type !== 'element') continue;
-          if (n.name === 'br') { out.push({ ...st, br: true }); continue; }
-          if (n.name === 'table') {
-            out.push({ ...st, br: true });
-            walk(n.children);
-            out.push({ ...st, br: true });
-            continue;
-          }
-          if (BLOCKISH.has(n.name)) { gap(); walk(n.children); gap(); }
+          if (n.name === 'br') { line(); continue; }
+          if (BLOCKISH.has(n.name)) { line(); walk(n.children); line(); }
           else out.push(...this.segments([n], st, [], false));
         }
       };
       walk(cell.children || []);
+      while (out.length && out[out.length - 1].br) out.pop();
       return out;
     };
+    const cellAlign = (cell) => {
+      const direct = ALIGNED.has(cell.attrs?.['data-align']) ? cell.attrs['data-align'] : '';
+      if (direct) return direct;
+      const seen = new Map();
+      for (const n of cell.children || []) {
+        const a = n.type === 'element' && ALIGNED.has(n.attrs?.['data-align']) ? n.attrs['data-align'] : '';
+        if (a) seen.set(a, (seen.get(a) || 0) + 1);
+      }
+      let best = '';
+      let count = 0;
+      for (const [a, c] of seen) if (c > count) { best = a; count = c; }
+      return best || 'left';
+    };
+    const ALIGNED = new Set(['left', 'center', 'right']);
     const natural = new Array(cols).fill(28);
     for (const row of grid) {
       for (let c = 0; c < cols; c++) {
@@ -532,7 +547,7 @@ class Pdf {
           }
         }
         const h = lines.length * lh + pad * 2 + (img ? img.h + 4 : 0);
-        cells.push({ slot, lines, w, h, img, imgNode });
+        cells.push({ slot, lines, w, h, img, imgNode, align: cellAlign(slot.cell) });
         height = Math.max(height, h);
       }
       layouts.push({ cells, height: Math.max(height, 18) });
@@ -566,7 +581,7 @@ class Pdf {
           lineTop += cell.img.h + 4;
         }
         for (const line of cell.lines) {
-          this.drawLineAt(line, x + pad, lineTop, lh, 'left', cell.w - pad * 2);
+          this.drawLineAt(line, x + pad, lineTop, lh, cell.align, cell.w - pad * 2);
           lineTop += lh;
         }
       }

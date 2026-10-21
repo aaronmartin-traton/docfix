@@ -321,12 +321,21 @@ neodoc css
   thread; ballot glyphs → `data-checked`; `NeodocCode` and `Preformatted Text`
   paragraphs → one `pre`; `Title` → `h1`; `Caption` → `figcaption`; `Quote`/
   `Block Quotation` → `blockquote`; character styles (`Strong`, `Emphasis`,
-  `Source Text`, …) resolve through `basedOn`. Footnotes and endnotes become
-  `[n]` markers linked to a final `section[data-title="Notes"]`, because the
-  vocabulary has no note element. A list numbering format other than decimal
-  (roman, letters) becomes a decimal `ol` and is reported. Cross-paragraph
-  comment anchors, fields and text boxes are reported as limitations, never
-  silently dropped.
+  `Source Text`, …) resolve through `basedOn`. A paragraph's `jc` is lifted to
+  `td`/`th[data-align]` when the cell's paragraphs agree, so a centered column
+  stays centered. Footnotes and endnotes become `[n]` markers linked to a final
+  `section[data-title="Notes"]`, because the vocabulary has no note element.
+  A list numbering format other than decimal (roman, letters) becomes a decimal
+  `ol`; a label that composes several levels (`%1.%2.`) or carries literal text
+  (`NEW-%1-FORMAT`) becomes one number per level. Each is reported.
+
+  Content that has no vocabulary is reported, never silently dropped: page
+  headers and footers (page furniture in a flowing document), embedded objects
+  (their bytes are never opened), field instructions (the cached computed text
+  is kept), and text boxes. Layout that is presentation rather than content is
+  not carried: explicit table width and column widths, row heights, vertical
+  cell alignment, fonts and colours. The PDF writer recomputes width from the
+  cell content.
 - **→ pdf**: A4 with 2 cm margins, automatic page breaks, page numbers. Set in
   the PDF base-14 fonts (Helvetica family and Courier, WinAnsi encoding), so no
   font program is embedded and output is deterministic. Blocks: headings,
