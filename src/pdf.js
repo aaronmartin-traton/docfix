@@ -445,8 +445,8 @@ class Pdf {
     // Cell content is flattened to text: a block inside a cell (`<ul><li>`,
     // a nested table) is separated, never concatenated ("AlphaBeta").
     const BLOCKISH = new Set(['p', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr',
-      'pre', 'blockquote', 'figure', 'figcaption', 'section', 'aside', 'div',
-      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr']);
+      'td', 'th', 'caption', 'pre', 'blockquote', 'figure', 'figcaption', 'section',
+      'aside', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr']);
     const cellSegments = (cell) => {
       const st = { size, bold: cell.name === 'th', italic: false, mono: false, color: INK };
       const out = [];

@@ -394,13 +394,16 @@ test('HTML import: figures keep images wrapped in links; math keeps only its ima
   assert.match(out, /<p><strong>Assertions<\/strong><\/p>\s*<p>Explain assertions\.<\/p>/);
 });
 
-test('PDF: a list inside a table cell is separated, never concatenated', async () => {
+test('PDF: block content inside a table cell is separated, never concatenated', async () => {
   const { bytes } = await toPdf(bodyOf(
-    '<table><tr><td><ul><li>Alpha</li><li>Beta</li></ul></td><td>Gamma</td></tr></table>',
+    '<table><tr><td><ul><li>Alpha</li><li>Beta</li></ul></td><td>Gamma</td></tr></table>'
+    + '<table><tr><td><table><tr><td><p>One</p><p>Three</p></td><td>Two</td></tr>'
+    + '<tr><td>Four</td></tr></table></td><td>right</td></tr></table>',
   ), {});
   const text = pdfText(validatePdf(bytes)).replace(/\s+/g, ' ');
   assert.match(text, /Alpha Beta/);
-  assert.doesNotMatch(text, /AlphaBeta/);
+  assert.match(text, /One Three Two Four/);
+  assert.doesNotMatch(text, /AlphaBeta|OneThree/);
 });
 
 test('docx: an ordered list restarts, and `<li><p>` keeps its marker and text together', async () => {
@@ -466,4 +469,18 @@ test('CLI: html refuses to overwrite its input', () => {
   assert.equal(res.status, 2);
   assert.match(res.stderr, /refusing to overwrite/);
   assert.equal(readFileSync(file, 'utf8'), '<!doctype html><html><body><p>x</p></body></html>');
+});
+
+test('HTML import repairs inconsistent table grids (all columns start somewhere)', () => {
+  const { nodes } = fromHtml('<main><table>'
+    + '<tr><td colspan="3">title</td></tr>'
+    + '<tr><td>a</td><td>b</td></tr>'
+    + '<tr><td rowspan="2">r</td><td>c</td><td>d</td></tr>'
+    + '<tr><td>e</td><td>f</td></tr></table></main>');
+  const out = serialize({ children: nodes });
+  assert.match(out, /<td colspan="3">title<\/td>/);
+  assert.equal((out.match(/<tr>/g) || []).length, 4);
+  // The 2-cell row is padded to the grid, so no column is left without a cell.
+  assert.match(out, /<tr>\s*<td>a<\/td>\s*<td>b<\/td>\s*<td><\/td>\s*<\/tr>/);
+  assert.doesNotMatch(out, /<tr>\s*<\/tr>/);
 });

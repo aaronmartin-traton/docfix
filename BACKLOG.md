@@ -41,7 +41,10 @@ headings, wide tables past the MediaBox, resolved threads printed, over-long
 tokens; `neodoc html` overwriting an input named `*.html` (now
 `.standalone.html`, and an explicit same-path `-o` is refused). The public
 documents (MDN, Wikipedia, calibre's demo.docx, LibreOffice-minted docx) are the
-visual fixtures for all of it.
+visual fixtures for all of it. Imported table grids are also repaired (padded
+rows, dropped covered rows, closed dangling columns), so the Nu validator
+accepts every standalone export with zero errors — including Word's calendar
+table, whose rows disagree in width.
 
 **Deliberately not carried across formats** (reported, never silently dropped):
 PDF is export-only; docx loses `pre data-lang` (no slot in Word), `th scope`,

@@ -352,7 +352,10 @@ neodoc css
   URLs; `--inline-images` fetches public http(s) images only (never loopback or
   private addresses, and every redirect hop is checked again) and local reads
   are confined to the source directory (real path, regular file, image
-  extension, 25 MB cap).
+  extension, 25 MB cap). Imported table grids are repaired: rows of different
+  widths are padded, a row covered entirely by a `rowspan` is removed, and a
+  column that no cell begins in is closed by shrinking the spanning cell — an
+  imported document is a valid document (and valid HTML).
 
 Conversion limits are part of the contract: a docx entry is inflated with a
 64 MB per-entry / 256 MB total ceiling, its XML scanner stops at depth 512, a

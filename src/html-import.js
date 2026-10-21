@@ -6,6 +6,7 @@
 // is unwrapped — the text stays, the wrapper does not — and reported once.
 
 import { parse } from './parse.js';
+import { normalizeRows } from './tables.js';
 
 const DROP = new Set([
   'script', 'style', 'link', 'meta', 'noscript', 'iframe', 'object', 'embed',
@@ -318,8 +319,13 @@ function table(node, ctx) {
   }
   if (loose.length) groups.push(el('tbody', {}, loose));
   if (!groups.length) return el('table', {}, []);
-  const one = groups.length === 1 && groups[0].name === 'tbody';
-  const built = el('table', {}, one ? groups[0].children : groups);
+  const allRows = groups.flatMap((g) => g.children || []);
+  const kept = new Set(normalizeRows(allRows));
+  for (const g of groups) g.children = (g.children || []).filter((tr) => kept.has(tr));
+  const nonEmpty = groups.filter((g) => g.children.length);
+  if (!nonEmpty.length) return el('table', {}, []);
+  const one = nonEmpty.length === 1 && nonEmpty[0].name === 'tbody';
+  const built = el('table', {}, one ? nonEmpty[0].children : nonEmpty);
   return captionNode ? [captionNode, built] : built;
 }
 

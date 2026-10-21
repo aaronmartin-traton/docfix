@@ -8,6 +8,8 @@
 // ponytail: comments import only when the anchor sits inside one paragraph;
 // upgrade when real feedback documents show cross-paragraph anchors.
 
+import { normalizeRows } from './tables.js';
+
 const LOCAL = (name) => (name.includes(':') ? name.slice(name.indexOf(':') + 1) : name);
 
 const utf8 = new TextDecoder();
@@ -728,7 +730,7 @@ function tableNode(tbl, ctx) {
     }
   }
 
-  const rows = grid.map((slots, r) => {
+  const rows = normalizeRows(grid.map((slots, r) => {
     const cells = [];
     for (const slot of slots) {
       if (!slot || slot.cont) continue;
@@ -738,7 +740,7 @@ function tableNode(tbl, ctx) {
     }
     void rowsMeta[r];
     return el('tr', {}, cells);
-  });
+  }));
   return el('table', {}, [el('tbody', {}, rows)]);
 }
 
