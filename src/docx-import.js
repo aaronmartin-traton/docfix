@@ -285,6 +285,8 @@ class Ctx {
     return bytes ? utf8.decode(bytes) : '';
   }
 
+  warn(message) { this.warnings.push(message); }
+
   /** The document's comment id (`c1`…) for a Word comment id, and its aside. */
   commentFor(id) {
     if (!this.commentIds.has(id)) {
@@ -304,8 +306,9 @@ function loadStyles(ctx) {
     const id = style.attrs.styleId || '';
     const name = val(style, 'name') || id;
     ctx.styles.set(id, name);
-    raw.set(id, { type: style.attrs.type || 'paragraph', basedOn: val(style, 'basedOn') || '', props: runPropsOf(kid(style, 'rPr')) });
+    raw.set(id, { name, type: style.attrs.type || 'paragraph', basedOn: val(style, 'basedOn') || '', props: runPropsOf(kid(style, 'rPr')) });
   }
+  ctx.rawStyles = raw;
   // Resolve `basedOn` chains once: LibreOffice's Strong/Emphasis/SourceText carry
   // their formatting here, not on the runs that use them.
   const resolve = (id, seen = new Set()) => {
@@ -316,6 +319,33 @@ function loadStyles(ctx) {
   };
   for (const [id, st] of raw) if (st.type === 'character') ctx.charStyles.set(id, resolve(id));
 }
+
+/** What a style and its ancestors say it is (`basedOn` is inheritance, not a hint). */
+function classifyStyle(ctx, id) {
+  if (!id) return {};
+  const seen = new Set();
+  for (let at = id; at && !seen.has(at);) {
+    seen.add(at);
+    const st = ctx.rawStyles?.get(at);
+    if (!st) break;
+    const heading = /^heading\s*([1-6])$/i.exec(st.name || '') || /^Heading([1-6])$/.exec(at);
+    if (heading) return { heading: Number(heading[1]) };
+    if (/^title$/i.test(st.name)) return { title: true };
+    if (/^(caption)$/i.test(st.name)) return { caption: true };
+    if (/^(quote|block\s*quotation|quotation)$/i.test(st.name)) return { quote: true };
+    if (/^(neodoc\s*code|preformatted(\s*text)?)$/i.test(st.name)) return { pre: true };
+    at = st.basedOn;
+  }
+  return {};
+}
+
+/** `xsd:dateTime` with milliseconds is valid OOXML and not the canonical `data-at`. */
+const canonicalDate = (value) => {
+  const text = String(value ?? '');
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/.test(text)
+    ? text.replace(/\.\d+/, '')
+    : undefined;
+};
 
 /** The run properties a `w:rPr` (or a style's) declares. */
 function runPropsOf(rPr) {
@@ -391,7 +421,8 @@ function loadComments(ctx) {
     const aside = el('aside', { 'data-thread': '' }, paras.map((nodes, i) => {
       if (i === 0) {
         const attrs = { 'data-author': author };
-        if (at) attrs['data-at'] = at;
+        const date = canonicalDate(at);
+        if (date) attrs['data-at'] = date;
         return el('p', attrs, nodes);
       }
       // A reply carries its author as an italic lead-in run (`ken: `), because a
@@ -522,6 +553,19 @@ function runNodes(run, ctx, base = {}) {
   return wrapInline(out, style);
 }
 
+/** Text of a code block: `w:br` nodes are the line breaks the author wrote. */
+function codeText(node) {
+  let out = '';
+  const walk = (n) => {
+    if (n.type === 'text') { out += n.text; return; }
+    if (n.type !== 'element') return;
+    if (n.name === 'br') { out += '\n'; return; }
+    (n.children || []).forEach(walk);
+  };
+  walk(node);
+  return out;
+}
+
 function inlineOf(p, ctx, base = {}) {
   const out = [];
   const open = new Map();
@@ -541,13 +585,22 @@ function inlineOf(p, ctx, base = {}) {
       case 'ins': case 'del': {
         const attrs = {};
         if (c.attrs.author) attrs['data-author'] = c.attrs.author;
-        if (c.attrs.date) attrs['data-at'] = c.attrs.date;
+        const at = canonicalDate(c.attrs.date);
+        if (at) attrs['data-at'] = at;
         append([el(c.name, attrs, inlineChildren(c, ctx, { ...base, [c.name]: true }))]);
         break;
       }
       case 'footnoteReference': case 'endnoteReference':
         out.push(noteMarker(c.name === 'footnoteReference' ? 'footnote' : 'endnote', c.attrs.id, ctx));
         break;
+      case 'commentReference': {
+        // A LibreOffice export anchors a comment with only a reference run.
+        if (!ctx.commentIds.has(c.attrs.id)) {
+          ctx.commentFor(c.attrs.id);
+          ctx.warn(`comment ${c.attrs.id} has no text range; kept as a document note`);
+        }
+        break;
+      }
       case 'commentRangeStart': open.set(c.attrs.id, out.length); break;
       case 'commentRangeEnd': {
         const start = open.get(c.attrs.id);
@@ -589,7 +642,7 @@ function paragraphNode(p, ctx) {
   const pPr = kid(p, 'pPr');
   const styleId = val(pPr, 'pStyle') || '';
   const styleName = ctx.styles.get(styleId) || styleId;
-  const heading = /^heading\s*([1-6])$/i.exec(styleName) || /^Heading([1-6])$/.exec(styleId);
+  const cls = classifyStyle(ctx, styleId);
   const JC = { end: 'right', right: 'right', center: 'center', start: 'left', left: 'left' };
   const jc = JC[val(pPr, 'jc') || ''];
   const align = jc && jc !== 'left' ? { 'data-align': jc } : {};
@@ -598,15 +651,15 @@ function paragraphNode(p, ctx) {
   if (!textOf(p).trim() && kids(pPr, 'pBdr').length) return el('hr', {}, []);
   if (!content.some((c) => c.type === 'element' && c.name === 'img') && !textOf(p).trim()) return null;
 
-  if (heading) return el(`h${heading[1]}`, {}, content);
-  if (/^title$/i.test(styleName)) return el('h1', {}, content);
-  if (/^(neodoc\s*code|preformatted(\s*text)?)$/i.test(styleName) || styleId === 'NeodocCode') return el('pre', {}, content);
+  if (cls.heading) return el(`h${cls.heading}`, {}, content);
+  if (cls.title) return el('h1', {}, content);
+  if (cls.pre || styleId === 'NeodocCode') return el('pre', {}, content);
   const numPr = kid(pPr, 'numPr');
   if (numPr) {
     return { type: 'list-item', content, numId: val(numPr, 'numId'), ilvl: Number(val(numPr, 'ilvl') ?? 0) };
   }
-  if (/^(quote|block\s*quotation|quotation)$/i.test(styleName)) return el('blockquote', {}, [el('p', align, content)]);
-  if (/^caption$/i.test(styleName)) return el('figcaption', {}, content);
+  if (cls.quote) return el('blockquote', {}, [el('p', align, content)]);
+  if (cls.caption) return el('figcaption', {}, content);
   const onlyImage = content.length > 0
     && content.every((c) => (c.type === 'text' ? !c.text.trim() : c.type === 'element' && c.name === 'img'))
     && content.some((c) => c.name === 'img');
@@ -627,10 +680,11 @@ function unwrapBold(nodes) {
 
 function cellContent(tc, ctx) {
   const blocks = blockNodes(tc.children || [], ctx);
-  const paras = blocks.filter((b) => b && b.name !== 'table');
   // A single paragraph becomes inline content: that is the shape `neodoc` uses for
-  // `td`/`th`, and it keeps the cell's text on one canonical line.
-  if (paras.length === 1 && paras[0].name === 'p') return paras[0].children;
+  // `td`/`th`, and it keeps the cell's text on one canonical line. Anything else
+  // (two paragraphs, a list, a nested table) stays a block sequence — filtering
+  // paragraphs out by name used to delete a nested table silently.
+  if (blocks.length === 1 && blocks[0].name === 'p') return blocks[0].children;
   return blocks;
 }
 
@@ -764,7 +818,7 @@ function blockNodes(nodes, ctx) {
           // Consecutive code paragraphs are one code block: one text node, so the
           // whitespace model cannot merge them with a space.
           if (!pre) pre = el('pre', {}, [{ type: 'text', text: '', mode: 'pre' }]);
-          const text = textOf(block);
+          const text = codeText(block);
           const node = pre.children[0];
           node.text += `${node.text ? '\n' : ''}${text}`;
           continue;
@@ -807,6 +861,13 @@ export async function fromDocx(bytes, opts = {}) {
     }
   }
 
+  // A range that never closed (or an id we never met) still has text: keep it.
+  for (const id of ctx.comments.keys()) {
+    if (!ctx.commentIds.has(id)) {
+      ctx.commentFor(id);
+      ctx.warn(`comment ${id} spans paragraphs or has no reference; kept as a document note`);
+    }
+  }
   nodes.push(...ctx.asides);
   if (ctx.notes.length) {
     const items = ctx.notes.map(({ num, nodes: kids }) => {

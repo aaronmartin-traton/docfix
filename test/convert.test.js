@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync, crc32 } from 'node:zlib';
 import { parse } from '../src/parse.js';
-import { normalizeDocument, serialize } from '../src/format.js';
+import { normalizeDocument, normalizeFragment, serialize } from '../src/format.js';
 import { toPdf } from '../src/pdf.js';
 import { toDocx } from '../src/docx.js';
 import { fromDocx } from '../src/docx-import.js';
@@ -265,7 +265,7 @@ test('CLI: pdf and html write the documented bytes and names', () => {
 
   const html = cli(['html', file]);
   assert.equal(html.status, 0, html.stderr);
-  const out = readFileSync(`${dir}x.html`, 'utf8');
+  const out = readFileSync(`${dir}x.standalone.html`, 'utf8');
   assert.match(out, /<style>/, 'standalone HTML carries the theme');
   assert.match(out, /<title>t<\/title>/);
 });
@@ -425,4 +425,45 @@ test('docx ← neodoc: text next to an image stays a paragraph, not a figure', a
   const out = serialize({ children: back.nodes });
   assert.match(out, /<p>before <img[^>]*alt="dot"[^>]*> after<\/p>/);
   assert.doesNotMatch(out, /<figure>/);
+});
+
+test('HTML import: void elements do not swallow text, code markup is stripped, tfoot folds', () => {
+  const page = '<main>'
+    + '<p>a <input type="checkbox"> b <link rel="x"> c</p>'
+    + '<pre class="brush: js"><code><span class="token keyword">const</span> x = 1;<br>next</code></pre>'
+    + '<table><caption>Cap</caption><thead><tr><th>h</th></tr></thead>'
+    + '<tbody><tr><td>1</td></tr></tbody><tfoot><tr><td>f</td></tr></tfoot></table>'
+    + '<p><a href="#missing">text</a> <a href="#kept">kept</a></p>'
+    + '<p id="kept">target</p>'
+    + '</main>';
+  const { nodes, warnings } = fromHtml(page);
+  // The CLI normalizes on save; do the same so whitespace is canonical here.
+  const out = serialize({ children: normalizeFragment(serialize({ children: nodes })).nodes });
+  assert.match(out, /<p>a b c<\/p>/);
+  assert.match(out, /<pre data-lang="js">const x = 1;\nnext<\/pre>/);
+  assert.doesNotMatch(out, /token|&lt;span/);
+  assert.match(out, /<p data-align="center">Cap<\/p>/);
+  assert.doesNotMatch(out, /<tfoot>/);
+  assert.match(out, /<td>f<\/td>/);
+  assert.match(out, /<a>text<\/a>/);
+  assert.match(out, /<a href="#kept">kept<\/a>/);
+  assert.ok(warnings.some((w) => /fragments/.test(w)));
+});
+
+test('PDF: a resolved comment thread is not printed', async () => {
+  const { bytes, warnings } = await toPdf(bodyOf(
+    '<p>see <mark data-c="c1">this</mark></p>'
+    + '<aside data-thread="c1" data-state="resolved"><p data-author="a">Done.</p></aside>',
+  ), {});
+  const text = pdfText(validatePdf(bytes));
+  assert.doesNotMatch(text, /Done\./);
+  assert.match(warnings.join(' '), /resolved comment thread/);
+});
+
+test('CLI: html refuses to overwrite its input', () => {
+  const file = tmpFile('page.html', '<!doctype html><html><body><p>x</p></body></html>');
+  const res = cli(['html', file, '-o', file]);
+  assert.equal(res.status, 2);
+  assert.match(res.stderr, /refusing to overwrite/);
+  assert.equal(readFileSync(file, 'utf8'), '<!doctype html><html><body><p>x</p></body></html>');
 });

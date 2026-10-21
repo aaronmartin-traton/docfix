@@ -103,7 +103,7 @@ neodoc import page.html --base https://example.com/article --inline-images -o pa
 neodoc md report.nd.html -o report.md      # comments → HTML (default), critic markup, or dropped
 neodoc docx report.nd.html                 # real Word comments + tracked changes + embedded media
 neodoc pdf report.nd.html                  # A4, base-14 fonts, images, link annotations
-neodoc html report.nd.html                 # one self-contained HTML file
+neodoc html report.nd.html                 # one self-contained .standalone.html file
 ```
 
 Round trips are tested and visually checked: `docx → neodoc → docx` and

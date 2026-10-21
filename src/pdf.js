@@ -301,6 +301,8 @@ class Pdf {
     const lh = size * 1.25;
     this.y += before;
     const lines = this.wrap(this.segments(n.children || [], { size, bold: true, italic: false, mono: false, color: this.ink }), CW - indent);
+    // Keep-with-next: a heading alone at the foot of a page is an orphan.
+    this.ensure(lines.length * lh + LH + (level === 1 ? 3 : 0));
     for (const line of lines) {
       this.ensure(lh);
       this.drawLine(line, indent, CW - indent, 'left', this.y, lh);
@@ -457,6 +459,12 @@ class Pdf {
           if (n.type === 'text') { out.push({ ...st, text: n.text }); continue; }
           if (n.type !== 'element') continue;
           if (n.name === 'br') { out.push({ ...st, br: true }); continue; }
+          if (n.name === 'table') {
+            out.push({ ...st, br: true });
+            walk(n.children);
+            out.push({ ...st, br: true });
+            continue;
+          }
           if (BLOCKISH.has(n.name)) { gap(); walk(n.children); gap(); }
           else out.push(...this.segments([n], st, [], false));
         }
@@ -477,9 +485,15 @@ class Pdf {
     let total = natural.reduce((a, b) => a + b, 0);
     const widths = natural.slice();
     if (total > avail) {
+      // Scaling alone is not enough when the minimum width cannot fit: with
+      // 40 columns the old floor of 22 pt drew past the MediaBox.
       const factor = avail / total;
-      for (let c = 0; c < cols; c++) widths[c] = Math.max(22, widths[c] * factor);
+      for (let c = 0; c < cols; c++) widths[c] = Math.max(8, widths[c] * factor);
       total = widths.reduce((a, b) => a + b, 0);
+      if (total > avail) {
+        const k = avail / total;
+        for (let c = 0; c < cols; c++) widths[c] *= k;
+      }
     }
     if (total < avail) {
       const extra = (avail - total) / cols;
@@ -522,6 +536,15 @@ class Pdf {
         height = Math.max(height, h);
       }
       layouts.push({ cells, height: Math.max(height, 18) });
+    }
+
+    const contentBox = PAGE_H - M.top - M.bottom;
+    if (layouts.some((row) => row.height > contentBox)) {
+      this.warn('a table row taller than a page is rendered as text');
+      for (const tr of rows) {
+        this.paragraph([{ type: 'text', text: textOf(tr).replace(/\s+/g, ' ').trim() }], { indent });
+      }
+      return;
     }
 
     this.y += 4;
@@ -568,6 +591,10 @@ class Pdf {
   }
 
   async aside(n, indent) {
+    if (n.attrs['data-state'] === 'resolved') {
+      this.warn('a resolved comment thread is not printed (SPEC §5)');
+      return;
+    }
     const page = this.pages.length - 1;
     const top = this.y;
     const note = n.attrs['data-note'];

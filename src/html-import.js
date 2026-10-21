@@ -30,9 +30,61 @@ const BLOCKY = new Set([
 const CHROME_CLASS = /(^|\s)(mw-editsection|navbox|catlinks|printfooter|noprint|metadata|mw-jump-link|sistersitebox|mw-indicators|mw-cite-backlink|prev-next|example-header|language-name)(\s|$)/;
 
 const CHROME_CLASS_ALSO = /^(feedback|mdn-content-feedback|mdn-survey)$/;
+/** Inner markup of a code block is presentation (syntax highlighting); only its
+ *  text is the code. A literal tag in code is normally escaped, and an unbalanced
+ *  one is left alone, so `&lt;div&gt;` stays a `<div>` in the output. */
+const PRE_INLINE = 'span|code|var|kbd|samp|b|i|em|strong|u|s|mark|small|big|abbr|cite|q|a|sub|sup|font|del|ins';
+
+function stripPreMarkup(raw, warn) {
+  let out = raw;
+  let changed = false;
+  for (let i = 0; i < 50; i++) {
+    const next = out.replace(new RegExp(`<(${PRE_INLINE})(?:\\s[^<>]*)?>([\\s\\S]*?)<\\/\\1>`, 'gi'), (all, tag, body) => {
+      changed = true;
+      return body;
+    });
+    if (next === out) break;
+    out = next;
+  }
+  const withBreaks = out.replace(/<br\s*\/?>/gi, '\n');
+  if (withBreaks !== out) changed = true;
+  if (changed) warn('removed syntax-highlighting markup from a code block');
+  return withBreaks;
+}
+
+/** Fragment links that point nowhere are lint errors; keep the text, drop the href. */
+function pruneFragmentLinks(nodes, warn) {
+  const ids = new Set();
+  const walkIds = (n) => {
+    if (n.type !== 'element') return;
+    if (n.attrs?.id) ids.add(n.attrs.id);
+    (n.children || []).forEach(walkIds);
+  };
+  nodes.forEach(walkIds);
+  let dropped = 0;
+  const walk = (n) => {
+    if (n.type !== 'element') return;
+    const href = n.attrs?.href;
+    if (n.name === 'a' && href !== undefined && href.startsWith('#')) {
+      const target = href.slice(1);
+      if (target && !ids.has(target) && !ids.has(decodeURIComponent(target))) {
+        delete n.attrs.href;
+        dropped += 1;
+      }
+    }
+    (n.children || []).forEach(walk);
+  };
+  nodes.forEach(walk);
+  if (dropped) warn(`${dropped} link(s) pointed at fragments that were not imported; their text was kept`);
+}
+
 const isChrome = (node) => CHROME_CLASS.test(String(node.attrs?.class || ''))
   || CHROME_CLASS_ALSO.test(String(node.attrs?.id || ''))
   || /^(mdn-content-feedback|mdn-survey|interactive-example)$/.test(node.name);
+
+// HTML void elements the document parser does not list are parsed as containers,
+// so dropping them would take everything after them with it. Unwrap instead.
+const VOID_DROPPED = new Set(['link', 'base', 'input', 'source', 'track', 'area', 'embed', 'param', 'col', 'wbr']);
 
 const INLINE_MAP = {
   b: 'strong', i: 'em', strike: 's', del: 'del', ins: 'ins', kbd: 'code',
@@ -140,6 +192,9 @@ function inline(nodes, ctx) {
 
 function inlineElement(n, ctx) {
   const name = n.name;
+  // A void element the parser treated as a container holds what *follows* it;
+  // unwrap instead of dropping the subtree.
+  if (DROP.has(name) && VOID_DROPPED.has(name)) return inline(n.children, ctx);
   if (DROP.has(name) || isChrome(n)) return [];
   // MathML is a machine linearization of the formula; its fallback `<img>` is
   // what the page shows, and the two together printed the formula three times.
@@ -156,8 +211,14 @@ function inlineElement(n, ctx) {
     const srcset = String(attr(n, 'srcset') || '');
     const raster = srcset.split(',').map((s) => s.trim().split(/\s+/)[0])
       .find((u) => /\.(png|jpe?g|webp)([?#]|$)/i.test(u));
-    const src = cleanUrl(/\.svg([?#]|$)/i.test(attr(n, 'src') || '') && raster ? raster : attr(n, 'src'), ctx.base, { image: true });
-    if (!src) return [];
+    let raw = attr(n, 'src');
+    if (!raw && attr(n, 'data-src')) raw = attr(n, 'data-src'); // lazy-loaded pages
+    const src = cleanUrl(/\.svg([?#]|$)/i.test(raw || '') && raster ? raster : raw, ctx.base, { image: true });
+    if (!src) {
+      const alt = attr(n, 'alt');
+      if (alt) ctx.warn(`image dropped, kept its alt text: ${cleanUrl(attr(n, 'src')) || '(no src)'}`);
+      return alt ? [textNode(alt)] : [];
+    }
     const attrs = keepAttrs(n, { src, alt: attr(n, 'alt') || '' });
     const w = numberAttr(attr(n, 'width'));
     const h = numberAttr(attr(n, 'height'));
@@ -220,6 +281,10 @@ function list(node, ctx, ordered) {
 }
 
 function table(node, ctx) {
+  const caption = (node.children || []).find((c) => isEl(c, 'caption'));
+  const captionNode = caption && textOf(caption).trim()
+    ? el('p', { 'data-align': 'center' }, [textNode(textOf(caption).trim())])
+    : null;
   const row = (tr) => {
     const cells = [];
     for (const c of tr.children || []) {
@@ -244,13 +309,18 @@ function table(node, ctx) {
     if (c.type !== 'element') continue;
     if (['thead', 'tbody', 'tfoot'].includes(c.name)) {
       if (loose.length) { groups.push(el('tbody', {}, loose)); loose = []; }
-      groups.push(el(c.name, {}, (c.children || []).filter((x) => isEl(x, 'tr')).map(row)));
+      const rows = (c.children || []).filter((x) => isEl(x, 'tr')).map(row);
+      // `<tfoot>` is not part of the vocabulary; its rows join the body group.
+      if (c.name === 'tbody') groups.push(el('tbody', {}, rows));
+      else if (c.name === 'thead') groups.push(el('thead', {}, rows));
+      else loose.push(...rows);
     } else if (c.name === 'tr') loose.push(row(c));
   }
   if (loose.length) groups.push(el('tbody', {}, loose));
   if (!groups.length) return el('table', {}, []);
   const one = groups.length === 1 && groups[0].name === 'tbody';
-  return el('table', {}, one ? groups[0].children : groups);
+  const built = el('table', {}, one ? groups[0].children : groups);
+  return captionNode ? [captionNode, built] : built;
 }
 
 function figure(node, ctx) {
@@ -288,6 +358,11 @@ function blocks(nodes, ctx) {
     const name = n.name;
     if (DROP.has(name) || isChrome(n) || n.attrs?.hidden !== undefined || n.attrs?.['aria-hidden'] === 'true') {
       if (['script', 'style'].includes(name)) ctx.warn(`dropped <${name}> (documents contain no code)`);
+      // A void element has no children of its own; the nodes under it here are
+      // what follows it in the source.
+      if (DROP.has(name) && VOID_DROPPED.has(name)) {
+        run.push(...(n.children || []));
+      }
       continue;
     }
     if (/^h[1-6]$/.test(name)) {
@@ -309,14 +384,18 @@ function blocks(nodes, ctx) {
         let lang = n.attrs?.['data-lang'] || classLang(n.attrs?.class || '');
         const wrapper = /^\s*<code([^>]*)>([\s\S]*)<\/code>\s*$/.exec(raw);
         if (wrapper) { lang = lang || classLang(wrapper[1]); raw = wrapper[2]; }
-        const text = raw.replace(/^\n/, '').replace(/\n$/, '');
+        const text = stripPreMarkup(raw, (m) => ctx.warn(m)).replace(/^\n/, '').replace(/\n$/, '');
         out.push(el('pre', lang ? { 'data-lang': lang } : {}, [{ type: 'text', text, mode: 'pre' }]));
         break;
       }
       case 'ul': case 'ol': out.push(list(n, ctx, name === 'ol')); break;
-      case 'table': out.push(table(n, ctx)); break;
+      case 'table': out.push(...[table(n, ctx)].flat()); break;
       case 'figure': out.push(figure(n, ctx)); break;
-      case 'img': out.push(el('figure', {}, inlineElement(n, ctx))); break;
+      case 'img': {
+        const img = inlineElement(n, ctx);
+        if (img.length) out.push(el('figure', {}, img));
+        break;
+      }
       case 'hr': out.push(el('hr', {}, [])); break;
       case 'aside': {
         // A page's sidebar is chrome; an aside inside an article is a callout.
@@ -375,5 +454,6 @@ export function fromHtml(src, opts = {}) {
   }
   const main = contentRoot(root);
   const nodes = blocks(main.children, ctx);
+  pruneFragmentLinks(nodes, (m) => ctx.warn(m));
   return { nodes, title, warnings: ctx.warnings };
 }

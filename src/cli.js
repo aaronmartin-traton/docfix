@@ -697,7 +697,10 @@ function cmdHtml(args) {
   inlineLocalImages(doc.body.children, dirname(resolve(file)));
   normalizeDocument(doc.root, [], { style: 'inline' });
   const text = serialize(doc.root);
-  const target = outputPath(args.flags, `${stripExt(file)}.html`);
+  const target = outputPath(args.flags, `${stripExt(file)}.standalone.html`);
+  if (target !== '-' && resolve(target) === resolve(file)) {
+    return fail('html: refusing to overwrite the input; use -o OUT');
+  }
   for (const w of doc.warnings) err(`html: ${cleanWarning(w)}`);
   if (target === '-') process.stdout.write(text);
   else { writeAtomic(target, text); out(`${target}  ${Buffer.byteLength(text)} bytes`); }

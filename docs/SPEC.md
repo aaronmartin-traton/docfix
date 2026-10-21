@@ -333,13 +333,15 @@ neodoc css
   paragraphs with alignment, nested lists, blockquotes, code blocks, tables
   (colspan/rowspan, header shading), rules, figures with captions, comments and
   notes. Inline: bold/italic/mono/strike/underline, sub/sup, highlight
-  backgrounds, links as PDF annotations. Images: PNG (all colour types; alpha
-  becomes `/SMask`) and JPEG; anything else is reported and its alt text is
-  drawn. Characters outside WinAnsi are substituted (`?`, or an ASCII stand-in
+  backgrounds, links as PDF annotations. Images: 8-bit non-interlaced PNG (gray,
+  RGB, palette, alpha as `/SMask`) and 8-bit gray/RGB JPEG (`DCTDecode`); 16-bit,
+  interlaced, CMYK and SVG input is reported and its alt text is drawn
+  (`[formula]` for TeX alt text). Characters outside WinAnsi are substituted (`?`, or an ASCII stand-in
   for common arrows) and reported. PDF is a **one-way print target**: it has no
   semantic structure to import, so the editable source remains the document.
-- **→ html**: a standalone page — the canonical stylesheet inlined, local
-  images embedded as `data:` URIs, no editor and no server.
+- **→ html**: a standalone page (`NAME.standalone.html`) — the canonical
+  stylesheet inlined, local images embedded as `data:` URIs, no editor and no
+  server. The command refuses to write over its input.
 - **← html**: the page's `<main>`/`<article>` (else `<body>`) is mapped into the
   vocabulary: headings, paragraphs, lists, tables (`colspan`/`rowspan`, `align`
   → `data-align`), figures, code (a `<pre><code>` wrapper is unwrapped and its

@@ -99,7 +99,7 @@ neodoc md report.nd.html --comments drop    # strip comments
 neodoc md report.nd.html -o -
 neodoc docx report.nd.html                  # → report.docx (media embedded)
 neodoc pdf report.nd.html                   # → report.pdf (A4, images, links)
-neodoc html report.nd.html                  # → report.html (standalone)
+neodoc html report.nd.html                  # → report.standalone.html
 ```
 
 `import` picks the format from the extension (`.md`, `.html`/`.htm`, `.docx`);

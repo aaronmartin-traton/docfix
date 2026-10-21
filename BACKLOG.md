@@ -30,6 +30,19 @@ against MDN, Wikipedia and a LibreOffice-minted docx; all fixture exports pass
   URL scheme confusion with embedded tabs (`javascript:`), NaN PDF operands from
   zero-dimension JPEGs, and terminal escapes in warnings.
 
+**Second audit pass (code review + UX).** Fixed: void elements (`input`, `source`,
+`link`) swallowing the text after them; syntax-highlighting markup inside `<pre>`
+printed as code; table `<caption>` text lost; `<tfoot>` producing a document that
+fails lint; fragment links to dropped ids (href dropped, text kept); comments
+without an in-paragraph range (kept as document notes); custom styles based on
+`Heading N`; nested tables in a docx cell and in a PDF cell; `w:br` inside code;
+fractional-second OOXML dates (normalized); PDF rows taller than a page, orphaned
+headings, wide tables past the MediaBox, resolved threads printed, over-long
+tokens; `neodoc html` overwriting an input named `*.html` (now
+`.standalone.html`, and an explicit same-path `-o` is refused). The public
+documents (MDN, Wikipedia, calibre's demo.docx, LibreOffice-minted docx) are the
+visual fixtures for all of it.
+
 **Deliberately not carried across formats** (reported, never silently dropped):
 PDF is export-only; docx loses `pre data-lang` (no slot in Word), `th scope`,
 section grouping and element ids; Word comment threads are flat and resolved
