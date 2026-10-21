@@ -3,7 +3,7 @@
 // Nothing in the browser-free test suite caught that until this test existed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -116,4 +116,43 @@ test('a save that would revert a change made outside the editor is refused', asy
     method: 'POST', body: '<!doctype html>\n', headers: { origin: base, 'x-neodoc-mtime': String(rev) },
   });
   assert.equal(second.status, 200, 'saving twice in a row works');
+});
+
+test('a cross-origin page cannot write the served file', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'neodoc-serve-'));
+  const file = join(dir, 'doc.nd.html');
+  const text = format('<!doctype html><html><head><title>x</title></head><body><p>hi</p></body></html>', { style: 'none' }).text;
+  writeFileSync(file, text);
+  const server = await serve({ file, port: 0 });
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  for (const headers of [
+    { origin: 'https://evil.example' },
+    { origin: 'null' },
+    { 'sec-fetch-site': 'cross-site' },
+    { 'sec-fetch-site': 'same-site' },
+  ]) {
+    const res = await fetch(`${base}/save`, { method: 'POST', body: '<!doctype html>\n', headers });
+    assert.equal(res.status, 403, `${JSON.stringify(headers)} must be refused`);
+  }
+  assert.equal(readFileSync(file, 'utf8'), text, 'a refused write changes nothing');
+
+  const own = await fetch(`${base}/save`, {
+    method: 'POST', body: '<!doctype html>\n', headers: { origin: base, 'sec-fetch-site': 'same-origin' },
+  });
+  assert.equal(own.status, 200, "the editor's own page still saves");
+});
+
+test('a symlink in the document directory cannot read outside it', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'neodoc-serve-'));
+  const file = join(dir, 'doc.nd.html');
+  writeFileSync(file, format('<!doctype html><html><head><title>x</title></head><body><p>hi</p></body></html>', { style: 'none' }).text);
+  symlinkSync('/etc/passwd', join(dir, 'leak.txt'));
+  const server = await serve({ file, port: 0 });
+  t.after(() => server.close());
+
+  const res = await fetch(`http://127.0.0.1:${server.address().port}/leak.txt`);
+  assert.equal(res.status, 403, 'a symlink is resolved before the request is answered');
+  assert.doesNotMatch(await res.text(), /root:/);
 });

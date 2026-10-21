@@ -52,6 +52,21 @@ section grouping and element ids; Word comment threads are flat and resolved
 state is not representable; `data:` non-image URLs, `file:` and `blob:` are
 refused by the HTML importer.
 
+**php2shell (CVE-2026-109618 / CVE-2026-109619, 2026-10-21): not applicable.**
+Both are memory-safety bugs in the PHP interpreter (PHP-FPM, mod_php, php-cgi,
+FrankenPHP, LiteSpeed); they are fixed by updating PHP itself. This project
+contains no PHP: the repository has no `.php`/`composer.json` (checked), the
+runtime is Node with zero dependencies (`npm audit` reports none; the lint
+plugin and Playwright are dev-only), and the host here has neither a PHP
+package nor a PHP binary nor a PHP listener. An analogous "document reaches an
+interpreter" path does not exist either: nothing in `src/` calls `eval`,
+`new Function` or a shell — `spawn` appears once, in `serve.js`, invoking
+`xdg-open` with fixed arguments. The nearest untrusted-input surfaces are
+tested behaviourally: a served document cannot run a script (e2e `untrusted`),
+a cross-origin page cannot write the served file, a loopback-only `Host` is
+enforced, and a symlink inside the document directory cannot read outside it
+(the last three are new unit tests in `test/serve.test.js`).
+
 **Deferred**: editor find/replace, drag-and-drop block reordering, an
 insert-table control; `fixWhitespace` in-place reuse.
 
