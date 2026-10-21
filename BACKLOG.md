@@ -1,5 +1,44 @@
 # Backlog
 
+## The 2026-10-21 conversion round (four adversarial agents)
+
+**Shipped.** `neodoc pdf` (zero-dependency PDF 1.4 writer: A4, base-14 fonts,
+WinAnsi, tables with spans, PNG/JPEG including alpha as `/SMask`, link
+annotations, page numbers, deterministic bytes); `neodoc html` (one standalone
+file: theme inlined, local images embedded); `neodoc import` for `.docx` and web
+pages (`.md` already existed). Round trips are tested and visually checked
+against MDN, Wikipedia and a LibreOffice-minted docx; all fixture exports pass
+`qpdf --check`, `xmllint`, the Nu HTML validator and `soffice --convert-to pdf`.
+
+**Fixed from the audits**
+
+- Eight content-destroying parser bugs, exporter text loss and the quadratic
+  `pathOf` (the earlier round) plus, from this round: docx `[object Object]`
+  paragraph styles in table cells, `gridSpan` cells duplicated as `vMerge`
+  cells (LibreOffice drew phantom columns), `<hr>` never imported (`pBdr` lives
+  under `pPr`), reply authors flattened into the first comment author, XML 1.0
+  control characters producing an unopenable docx, docx export warnings being
+  discarded, `w:date` receiving a bare date, `styles.xml` element order,
+  out-of-page link rectangles and text overflowing the column, the corrupt
+  fixture PNG, and 1-bit/palette coverage.
+- Security (reproduced, then fixed): symlink escape in local image inlining
+  (now realpath + regular file + image extension + size cap), SSRF through
+  redirects and IPv6-mapped addresses (manual redirects, every hop re-checked),
+  zip decompression bombs (bounded inflate, per-entry and total caps), quadratic
+  XML closes (name index + depth cap), PNG bombs (dimension/pixel caps before
+  allocation), table-span allocation bombs (grid budget with a text fallback),
+  URL scheme confusion with embedded tabs (`javascript:`), NaN PDF operands from
+  zero-dimension JPEGs, and terminal escapes in warnings.
+
+**Deliberately not carried across formats** (reported, never silently dropped):
+PDF is export-only; docx loses `pre data-lang` (no slot in Word), `th scope`,
+section grouping and element ids; Word comment threads are flat and resolved
+state is not representable; `data:` non-image URLs, `file:` and `blob:` are
+refused by the HTML importer.
+
+**Deferred**: editor find/replace, drag-and-drop block reordering, an
+insert-table control; `fixWhitespace` in-place reuse.
+
 ## The 2026-10-18 round (four-way review + a Hacker News read)
 
 Four reviewers (editor, core pipeline, exporters, CLI/server) went over the whole

@@ -86,17 +86,63 @@ thread in a neighbouring `<aside data-thread="c1" data-state="open">`. See SPEC 
 ## Conversion
 
 ```bash
-neodoc import notes.md -o notes.nd.html        # markdown (or `-`) → neodoc
+# → neodoc: markdown, Word, or a web page
+neodoc import notes.md -o notes.nd.html
+neodoc import spec.docx -o spec.nd.html
+neodoc import page.html -o page.nd.html --base https://example.com/article
+neodoc import page.html -o page.nd.html --base https://example.com/article --inline-images
+
+# → other formats
 neodoc md report.nd.html                    # → report.md, GFM
 neodoc md report.nd.html --comments critic  # CriticMarkup comments
 neodoc md report.nd.html --comments drop    # strip comments
 neodoc md report.nd.html -o -
 neodoc docx report.nd.html                  # → report.docx (media embedded)
+neodoc pdf report.nd.html                   # → report.pdf (A4, images, links)
+neodoc html report.nd.html                  # → report.html (standalone)
 ```
 
+`import` picks the format from the extension (`.md`, `.html`/`.htm`, `.docx`);
+`--format md|html|docx` overrides it. `--base URL` resolves relative links and
+images; `--inline-images` fetches remote images and embeds them as `data:` URIs
+(public http(s) only). Local images under the source file's directory are always
+embedded.
+
 `--comments`: `html` (default — nothing is lost), `critic`, `drop`.
-`to docx` writes real Word comments and real tracked changes, and inlines images
-from `data:` URIs or paths relative to the document.
+
+**→ docx**: real Word comments and tracked changes, embedded images, a table
+grid with spans, and `tblHeader` on `<thead>` rows so the header repeats across
+pages. LibreOffice and Word open it directly; `soffice --convert-to pdf` is a
+good conformance check.
+
+**← docx**: headings, lists (with numbering restarts), tables (`gridSpan`,
+`vMerge`, shading as `<th>`), images, hyperlinks, `ins`/`del`, comment anchors
+(same-paragraph), task markers, code styled `NeodocCode` → `<pre>`, footnotes
+and endnotes (as `[n]` markers plus a Notes section), and Word's `Title`,
+`Caption`, `Quote` and character styles. What Word cannot express
+(cross-paragraph comment anchors, fields, text boxes) is reported, never
+silently dropped. A roman/alpha list becomes a decimal `ol` with a warning.
+
+**→ pdf**: A4, base-14 fonts (nothing embedded), headings, lists, tables with
+colspan/rowspan, code blocks, images (PNG/JPEG, alpha as a soft mask), link
+annotations and page numbers. Text outside WinAnsi (CJK, Cyrillic, Greek) prints
+as `?` and is reported: a PDF reader cannot substitute what the encoding lacks.
+PDF is a print target — the editable source stays the `.nd.html`.
+
+**→ html**: one self-contained file: the canonical stylesheet inlined, local
+images embedded, no server and no editor. Any browser and LibreOffice's
+Writer/Web filter open it.
+
+Resource limits (all reported, never silent): a docx entry is capped at 64 MB
+(256 MB total), XML nesting at 512, a raster at 20 000 px per side / 40 MP, a
+PDF table at 20 000 grid slots, a remote image at 25 MB. Local images are read
+only through their real path, only when regular files with an image extension,
+and only inside the imported document's directory.
+
+**← html**: picks `<main>`/`<article>` (else `<body>`), drops scripts, forms,
+navigation and page furniture (`mw-editsection`, `navbox`, `noprint`, …), and
+maps the vocabulary. Unknown elements are unwrapped — their text stays — and
+reported once.
 
 ## Comparing versions
 
@@ -150,6 +196,9 @@ neodoc bench report.nd.html --rounds 20
 # report.nd.html: 250431 bytes, 2031 top-level blocks
 # fmt        12.4 ms  (median of 20)
 # lint       18.1 ms  (median of 20)
+# to docx    18.0 ms
+# to pdf     14.0 ms
+# to html     9.0 ms
 # ...
 ```
 

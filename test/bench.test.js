@@ -6,6 +6,8 @@ import { lint } from '../src/lint.js';
 import { parse } from '../src/parse.js';
 import { queryAll } from '../src/select.js';
 import { toDocx } from '../src/docx.js';
+import { fromDocx } from '../src/docx-import.js';
+import { toPdf } from '../src/pdf.js';
 
 function bigDocument(sections = 400) {
   let body = '<body>';
@@ -42,8 +44,14 @@ test('SPEC §9 budgets on a large document', async () => {
   const t0 = performance.now();
   const docx = await toDocx(body, { title: 'bench', resolveImage: () => null });
   const docxMs = performance.now() - t0;
+  const t1 = performance.now();
+  const pdf = await toPdf(body, { title: 'bench', resolveImage: () => null });
+  const pdfMs = performance.now() - t1;
+  const t2 = performance.now();
+  await fromDocx(docx);
+  const backMs = performance.now() - t2;
 
-  process.stdout.write(`bench: ${doc.length} bytes, ${blocks} sections — fmt ${fmt.toFixed(1)}ms, lint ${checked.toFixed(1)}ms, get ${read.toFixed(1)}ms, docx ${docxMs.toFixed(0)}ms\n`);
+  process.stdout.write(`bench: ${doc.length} bytes, ${blocks} sections — fmt ${fmt.toFixed(1)}ms, lint ${checked.toFixed(1)}ms, get ${read.toFixed(1)}ms, docx ${docxMs.toFixed(0)}ms, pdf ${pdfMs.toFixed(0)}ms, ← docx ${backMs.toFixed(0)}ms\n`);
 
   assert.equal(docx[0], 0x50); // "PK"
   assert.equal(docx[1], 0x4b);
@@ -52,4 +60,7 @@ test('SPEC §9 budgets on a large document', async () => {
   assert.ok(checked < 200, `lint took ${checked.toFixed(1)}ms`);
   assert.ok(read < 150, `queryAll took ${read.toFixed(1)}ms (budget 150ms)`);
   assert.ok(docxMs < 500, `toDocx took ${docxMs.toFixed(0)}ms (budget 500ms)`);
+  assert.ok(pdf.bytes[0] === 0x25, 'PDF starts with "%"');
+  assert.ok(pdfMs < 500, `toPdf took ${pdfMs.toFixed(0)}ms (budget 500ms)`);
+  assert.ok(backMs < 500, `fromDocx took ${backMs.toFixed(0)}ms (budget 500ms)`);
 });

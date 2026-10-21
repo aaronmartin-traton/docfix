@@ -6,6 +6,7 @@
 // (If the file was not canonical, the write normalizes it; the CLI says so.)
 
 import { chmodSync, closeSync, existsSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import * as net from 'node:net';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { format, normalizeDocument, normalizeFragment, emitBlock, serialize } from './format.js';
 import { parse } from './parse.js';
@@ -19,6 +20,8 @@ import { bodyBlocks, diffBodies } from './diff.js';
 import { VERSION } from './version.js';
 
 const out = (s) => process.stdout.write(`${s}\n`);
+/** A warning may quote untrusted input (a zip entry name, a URL): keep one line. */
+const cleanWarning = (s) => String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ').slice(0, 300);
 const err = (s) => process.stderr.write(`${s}\n`);
 const fail = (message) => { err(`neodoc: ${message}`); return 2; };
 const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
@@ -44,12 +47,12 @@ export async function main(argv) {
 
 // ------------------------------------------------------------------- arguments
 
-const BOOLEAN_FLAGS = new Set(['check', 'write', 'w', 'json', 'text', 'stdin', 'fix', 'open', 'done', 'markdown', 'help']);
+const BOOLEAN_FLAGS = new Set(['check', 'write', 'w', 'json', 'text', 'stdin', 'fix', 'open', 'done', 'markdown', 'help', 'inline-images']);
 
 // Flags that take a value. Listing them keeps a value that looks like a flag intact
 // (`--md '-- x'`), while a following *known* flag still means "no value"
 // (`--file x --md` is markdown from that file). Keep in sync with USAGE below.
-const VALUE_FLAGS = new Set(['after', 'as', 'at', 'before', 'by', 'comments', 'file', 'for', 'html', 'into', 'md', 'o', 'on', 'port', 'rounds', 'say', 'style', 'title']);
+const VALUE_FLAGS = new Set(['after', 'as', 'at', 'base', 'before', 'by', 'comments', 'file', 'for', 'format', 'html', 'into', 'md', 'o', 'on', 'port', 'rounds', 'say', 'style', 'title']);
 
 /** A flag we recognize — `-x`, `--x` or `--x=y` — as opposed to a file called `-w`. */
 function isKnownFlag(token) {
@@ -165,7 +168,7 @@ function saveDoc(doc, target = doc.file) {
   const text = serialize(doc.root);
   if (target === '-') { process.stdout.write(text); return; }
   writeAtomic(target, text);
-  for (const w of doc.warnings) err(`${target}: ${w}`);
+  for (const w of doc.warnings) err(`${target}: ${cleanWarning(w)}`);
   out(`${target}  ${Buffer.byteLength(text)} bytes${doc.reformatted ? '  (was not canonical: reformatted)' : ''}`);
 }
 
@@ -478,15 +481,190 @@ function foldChanges(args, mode) {
   return 0;
 }
 
-function cmdImport(args) {
+async function cmdImport(args) {
   const [source] = args.positional;
-  const text = source && source !== '-' ? readText(source) : readStdin();
-  const { nodes, warnings } = markdown(text);
-  for (const w of warnings) err(`import: ${w}`);
-  const title = firstHeadingText(nodes) ?? (source ? stripExt(basename(source)) : 'Untitled');
+  const ext = source && source !== '-' ? extname(source).toLowerCase() : '';
+  const format = String(args.flags.format ?? (ext === '.docx' ? 'docx' : ext === '.html' || ext === '.htm' ? 'html' : 'md'));
+  let nodes, warnings = [], title;
+
+  if (format === 'docx') {
+    const { fromDocx } = await import('./docx-import.js');
+    if (!source || source === '-') return fail('import: --format=docx needs a .docx file, not stdin');
+    const got = await fromDocx(readFileSync(source), { fallbackTitle: stripExt(basename(source)) });
+    ({ nodes, warnings, title } = got);
+  } else if (format === 'html') {
+    const text = source && source !== '-' ? readText(source) : readStdin();
+    const { fromHtml } = await import('./html-import.js');
+    const got = fromHtml(text, {
+      fallbackTitle: source ? stripExt(basename(source)) : 'Untitled',
+      base: args.flags.base ? String(args.flags.base) : '',
+    });
+    ({ nodes, warnings, title } = got);
+    if (source && source !== '-') inlineLocalImages(nodes, dirname(resolve(source)));
+    if (args.flags['inline-images']) await inlineRemoteImages(nodes);
+  } else if (format === 'md') {
+    const text = source && source !== '-' ? readText(source) : readStdin();
+    const got = markdown(text);
+    nodes = got.nodes;
+    warnings = got.warnings;
+    title = firstHeadingText(nodes) ?? (source ? stripExt(basename(source)) : 'Untitled');
+  } else {
+    return fail(`import: unknown format "${format}" — one of md, html, docx`);
+  }
+
+  for (const w of warnings) err(`import: ${cleanWarning(w)}`);
   const doc = { ...fragmentDoc(nodes, title), file: outputPath(args.flags, '-'), reformatted: false };
   saveDoc(doc, doc.file);
   return 0;
+}
+
+const MIME_BY_EXT = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.avif': 'image/avif',
+};
+
+const PRIVATE_V4 = [
+  [/^0\./, 'this network'], [/^10\./, 'private'], [/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./, 'CGNAT'],
+  [/^127\./, 'loopback'], [/^169\.254\./, 'link-local'], [/^172\.(1[6-9]|2\d|3[01])\./, 'private'],
+  [/^192\.0\.0\./, 'IETF'], [/^192\.0\.2\./, 'documentation'], [/^192\.168\./, 'private'],
+  [/^198\.(1[8-9]|2\d|3[01])\./, 'benchmark'], [/^198\.51\.100\./, 'documentation'],
+  [/^203\.0\.113\./, 'documentation'], [/^22[4-9]\.|^2[3-5]\d\./, 'multicast/reserved'],
+  [/^255\.255\.255\.255$/, 'broadcast'],
+];
+
+/** The reason an IP is not public, or `''` when it is. */
+export function privateAddress(address) {
+  const ip = String(address).toLowerCase().replace(/^\[|\]$/g, '');
+  if (net.isIPv4(ip)) {
+    for (const [re, why] of PRIVATE_V4) if (re.test(ip)) return why;
+    return '';
+  }
+  if (!net.isIPv6(ip)) return '';
+  if (ip === '::' || ip === '::1') return 'loopback';
+  if (/^f[cd]/.test(ip)) return 'unique-local';
+  if (/^fe[89ab]/.test(ip)) return 'link-local';
+  if (/^ff/.test(ip)) return 'multicast';
+  // IPv4-mapped (::ffff:a.b.c.d) and NAT64 (64:ff9b::a.b.c.d) hide an IPv4 address,
+  // in dotted form or in the hex pair form (`::ffff:7f00:1` is 127.0.0.1).
+  const mapped = /(?:^|:)((?:\d{1,3}\.){3}\d{1,3})$/.exec(ip);
+  if (mapped) return privateAddress(mapped[1]) || 'IPv4-mapped';
+  const hex4 = /(?:^|:)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
+  const embedded = ['::ffff:', '64:ff9b::'].some((prefix) => ip.startsWith(prefix));
+  if (embedded && hex4) {
+    const hi = parseInt(hex4[1], 16);
+    const lo = parseInt(hex4[2], 16);
+    const v4 = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+    return privateAddress(v4) || (ip.startsWith('64:ff9b:') ? 'NAT64' : 'IPv4-mapped');
+  }
+  if (ip.startsWith('64:ff9b:')) return 'NAT64';
+  return '';
+}
+
+/** Refuse a URL that would make `--inline-images` reach this machine or its LAN. */
+async function isPublicUrl(href) {
+  let url;
+  try { url = new URL(href); } catch { return false; }
+  if (!/^https?:$/.test(url.protocol)) return false;
+  const host = url.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) return !privateAddress(host);
+  try {
+    const { lookup } = await import('node:dns/promises');
+    const addresses = await lookup(host, { all: true });
+    return addresses.length > 0 && addresses.every(({ address }) => !privateAddress(address));
+  } catch { return false; }
+}
+
+/** `fetch` with redirects followed by hand, re-checking every hop (SSRF). */
+async function fetchPublic(url, { hops = 3 } = {}) {
+  for (let hop = 0; hop <= hops; hop++) {
+    if (!await isPublicUrl(url)) throw new Error('not a public http(s) URL');
+    const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+    if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
+      if (hop === hops) throw new Error('too many redirects');
+      url = new URL(res.headers.get('location'), url).href;
+      continue;
+    }
+    return res;
+  }
+  throw new Error('too many redirects');
+}
+
+/** Read at most `limit` bytes of a response body. */
+async function readCapped(res, limit) {
+  const declared = Number(res.headers.get('content-length') ?? 0);
+  if (declared > limit) throw new Error(`${declared} bytes is over the limit`);
+  const reader = res.body?.getReader();
+  if (!reader) return new Uint8Array(0);
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > limit) { await reader.cancel(); throw new Error('response is over the size limit'); }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}
+
+/** Remote images → data URIs, when the page cannot be carried by reference. */
+async function inlineRemoteImages(nodes) {
+  const jobs = [];
+  const walk = (n) => {
+    if (n.type !== 'element') return;
+    if (n.name === 'img' && /^https?:/i.test(n.attrs.src || '')) jobs.push(n);
+    (n.children || []).forEach(walk);
+  };
+  nodes.forEach(walk);
+  for (const node of jobs) {
+    const src = node.attrs.src;
+    try {
+      const res = await fetchPublic(src);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const type = res.headers.get('content-type')?.split(';')[0] || 'application/octet-stream';
+      if (!/^image\//.test(type)) throw new Error(`not an image (${type})`);
+      const bytes = await readCapped(res, 25 * 1024 * 1024);
+      node.attrs.src = `data:${type};base64,${Buffer.from(bytes).toString('base64')}`;
+    } catch (e) {
+      err(`import: could not inline ${cleanWarning(src)}: ${cleanWarning(e.message)}`);
+    }
+  }
+}
+
+/** Local `img` references become data URIs so the result stands alone. */
+function inlineLocalImages(nodes, baseDir) {
+  const root = realpathSync(resolve(baseDir));
+  const MAX_IMAGE = 25 * 1024 * 1024;
+  const walk = (n) => {
+    if (n.type !== 'element') return;
+    if (n.name === 'img' && n.attrs.src && !/^[a-z][a-z0-9+.-]*:/i.test(n.attrs.src)) {
+      const candidate = resolve(root, n.attrs.src);
+      try {
+        // `resolve` is lexical: a symlink inside the directory could point anywhere.
+        // The real path must stay under the document's own directory, and only a
+        // regular file with an image extension is embedded.
+        const file = realpathSync(candidate);
+        const inside = file === root || file.startsWith(root + sep);
+        const ext = extname(file).toLowerCase();
+        const stat = statSync(file);
+        if (!inside) err(`import: not embedding ${n.attrs.src}: outside ${root}`);
+        else if (!stat.isFile()) err(`import: not embedding ${n.attrs.src}: not a regular file`);
+        else if (!MIME_BY_EXT[ext]) err(`import: not embedding ${n.attrs.src}: not an image`);
+        else if (stat.size > MAX_IMAGE) err(`import: not embedding ${n.attrs.src}: ${stat.size} bytes is over the 25 MB limit`);
+        else {
+          const bytes = readFileSync(file);
+          n.attrs.src = `data:${MIME_BY_EXT[ext]};base64,${bytes.toString('base64')}`;
+        }
+      } catch {
+        /* the reference stays; the reader resolves it */
+      }
+    }
+    (n.children || []).forEach(walk);
+  };
+  nodes.forEach(walk);
 }
 
 function outputPath(flags, fallback) {
@@ -510,29 +688,60 @@ async function cmdDocx(args) {
   return convert(args, 'docx');
 }
 
+/** Standalone HTML: the document as a browser renders it, theme inlined, local
+ *  images embedded, so one file carries everything. */
+function cmdHtml(args) {
+  const [file] = args.positional;
+  if (!file) return fail('html: usage: neodoc html FILE [-o OUT]');
+  const doc = openDoc(file);
+  inlineLocalImages(doc.body.children, dirname(resolve(file)));
+  normalizeDocument(doc.root, [], { style: 'inline' });
+  const text = serialize(doc.root);
+  const target = outputPath(args.flags, `${stripExt(file)}.html`);
+  for (const w of doc.warnings) err(`html: ${cleanWarning(w)}`);
+  if (target === '-') process.stdout.write(text);
+  else { writeAtomic(target, text); out(`${target}  ${Buffer.byteLength(text)} bytes`); }
+  return 0;
+}
+
+async function cmdPdf(args) {
+  return convert(args, 'pdf');
+}
+
 async function convert(args, kind) {
   const [file] = args.positional;
   if (!file) return fail(`${kind}: usage: neodoc ${kind} FILE [-o OUT]`);
   const doc = openDoc(file);
   const target = outputPath(args.flags, kind === 'md'
     ? `${stripExt(file)}.md`
-    : `${stripExt(file)}.docx`);
+    : `${stripExt(file)}.${kind}`);
   if (kind === 'md') {
     const md = toMarkdown(doc.body, { comments: String(args.flags.comments ?? 'html') });
     if (target === '-') process.stdout.write(md);
     else { writeAtomic(target, md); out(`${target}  ${Buffer.byteLength(md)} bytes`); }
     return 0;
   }
-  // Loaded on demand so every other command skips docx.js and, more importantly,
-  // serve.js — whose node:http import alone costs ~15ms of process startup.
-  const { toDocx } = await import('./docx.js');
-  const bytes = await toDocx(doc.body, {
+  // Loaded on demand so every other command skips the converters and, more
+  // importantly, serve.js — whose node:http import alone costs ~15ms of startup.
+  const meta = {
     title: textOf(doc.head.children.find((c) => isEl(c, 'title')) ?? { children: [] }),
     author: metaOf(doc, 'author'),
     date: metaOf(doc, 'date'),
     lang: doc.html.attrs.lang,
     resolveImage: imageResolver(dirname(resolve(file))),
-  });
+  };
+  let bytes;
+  if (kind === 'pdf') {
+    const { toPdf } = await import('./pdf.js');
+    const result = await toPdf(doc.body, { ...meta, version: VERSION });
+    for (const w of result.warnings) err(`pdf: ${cleanWarning(w)}`);
+    bytes = result.bytes;
+  } else {
+    const { toDocx } = await import('./docx.js');
+    const warnings = [];
+    bytes = await toDocx(doc.body, { ...meta, warnings });
+    for (const w of warnings) err(`docx: ${cleanWarning(w)}`);
+  }
   if (target === '-') process.stdout.write(Buffer.from(bytes));
   else { writeAtomic(target, null, bytes); out(`${target}  ${bytes.length} bytes`); }
   return 0;
@@ -714,8 +923,11 @@ async function cmdBench(args) {
   await measure('parse', () => parse(doc.text));
   await measure('get p', () => queryAll(doc.html, 'p'));
   const { toDocx } = await import('./docx.js');
+  const { toPdf } = await import('./pdf.js');
   await measure('to md', () => toMarkdown(doc.body, {}));
   await measure('to docx', () => toDocx(doc.body, { title: 'bench', resolveImage: () => null }));
+  await measure('to pdf', () => toPdf(doc.body, { title: 'bench', resolveImage: () => null }));
+  await measure('to html', () => format(doc.text, { style: 'inline' }));
   out(`${file}: ${raw.length} bytes, ${queryAll(doc.html, 'body > *').length} top-level blocks`);
   for (const [label, ms] of rows) out(`${label.padEnd(10)} ${ms.toFixed(1)} ms  (median of ${rounds})`);
   return 0;
@@ -777,6 +989,8 @@ const COMMANDS = {
   import: cmdImport,
   md: cmdMd,
   docx: cmdDocx,
+  pdf: cmdPdf,
+  html: cmdHtml,
   css: cmdCss,
   bench: cmdBench,
   serve: cmdServe,
@@ -803,9 +1017,12 @@ const USAGE = `neodoc ${VERSION} — plaintext HTML documents
   neodoc accept FILE [SELECTOR]               fold <ins>, drop <del>
   neodoc reject FILE [SELECTOR]
 
-  neodoc import [FILE.md] [-o OUT]            markdown -> neodoc
+  neodoc import [FILE.md|.html|.docx] [-o OUT] [--format md|html|docx] [--base URL] [--inline-images]
+                                              markdown / HTML / Word -> neodoc
   neodoc md FILE [-o OUT] [--comments html|critic|drop]
   neodoc docx FILE [-o OUT]
+  neodoc pdf FILE [-o OUT]
+  neodoc html FILE [-o OUT]                   standalone HTML (theme + images inlined)
   neodoc diff FILE_A FILE_B [--markdown] [--json]      semantic diff (blocks, not bytes)
 
   neodoc serve FILE [--port N] [--open]

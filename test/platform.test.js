@@ -53,8 +53,8 @@ test('the CLI entry point is a portable shebang script', () => {
 test('no first-party file derives a filesystem path from URL.pathname', () => {
   // A raw `new URL(...).pathname` yields `/C:/…` on Windows; fileURLToPath does not.
   const files = [
-    ...readdirSync(join(ROOT, 'src')).map((f) => `src/${f}`),
-    ...readdirSync(join(ROOT, 'test')).map((f) => `test/${f}`),
+    ...readdirSync(join(ROOT, 'src')).filter((f) => f.endsWith('.js')).map((f) => `src/${f}`),
+    ...readdirSync(join(ROOT, 'test')).filter((f) => f.endsWith('.js')).map((f) => `test/${f}`),
     'tools/bundle.js',
   ];
   for (const file of files) {

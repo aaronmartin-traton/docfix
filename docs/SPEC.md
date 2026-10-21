@@ -157,7 +157,10 @@ content of a dropped element stays in its parent.
    - Runs of whitespace (space, tab, LF, CR, FF) collapse to one space. No other
      character is whitespace here: U+00A0 and other spaces keep their meaning.
    - Leading whitespace at the start of a block's content and trailing
-     whitespace at the end of a block's content is removed.
+     whitespace at the end of a block's content is removed. This is a rule about
+     *blocks*: a whitespace-only text node inside an inline element is content
+     (`<p>a<em> </em>b</p>` is the word gap a source put there, and Word splits
+     runs exactly that way), so it is kept.
    - Interior single spaces are preserved: `<p>Hello <strong>x</strong>!</p>`.
      A whitespace-only text node between two inline elements becomes one space.
      Two text runs next to each other are one run: markup that produced no node
@@ -259,9 +262,12 @@ neodoc note reply FILE ID --say T
 neodoc note done|undo|rm FILE ID
 neodoc accept FILE [SELECTOR]
 neodoc reject FILE [SELECTOR]
-neodoc import [FILE.md] [-o OUT]
+neodoc import [FILE.md|.html|.docx] [-o OUT] [--format md|html|docx]
+             [--base URL] [--inline-images]
 neodoc md FILE [-o OUT] [--comments html|critic|drop]
 neodoc docx FILE [-o OUT]
+neodoc pdf FILE [-o OUT]
+neodoc html FILE [-o OUT]
 neodoc diff FILE_A FILE_B [--md] [--json]
 neodoc serve FILE [--port N] [--open]
 neodoc bench FILE [--rounds N]
@@ -300,9 +306,58 @@ neodoc css
   reference document is read, and there is no flag to point it at one). Images become `word/media/*`. Comment anchors become real Word
   comments (`word/comments.xml`, `commentRangeStart/End`). `ins`/`del` become real
   tracked changes (`w:ins`/`w:del`) with author and date. `data-lang` becomes a
-  "Neodoc Code" paragraph style. No loss of text content.
+  "Neodoc Code" paragraph style. Table grids carry explicit column widths,
+  `w:gridSpan`/`w:vMerge`, and `w:tblHeader` on `<thead>` rows (Word and
+  LibreOffice repeat the header across pages). No loss of text content; a
+  package timestamp is fixed, so the same document produces identical bytes.
 - **← markdown**: `import` accepts the same subset; unsupported constructs are
   reported as warnings, never silently dropped.
+- **← docx**: `word/document.xml` through a dependency-free zip/deflate reader
+  and XML scanner. Mapping: heading styles → `h1`–`h6`; `numPr` → nested `ul`/`ol`
+  with `start`; `tbl` → `table` (`gridSpan`, `vMerge`, header shading → `th`,
+  `jc` → `data-align`); `drawing` → `img` with the media part as a `data:` URI;
+  `hyperlink` relationships → `a`; `ins`/`del` → the same elements with author
+  and date; `commentRangeStart/End` inside one paragraph → `mark` + `aside`
+  thread; ballot glyphs → `data-checked`; `NeodocCode` and `Preformatted Text`
+  paragraphs → one `pre`; `Title` → `h1`; `Caption` → `figcaption`; `Quote`/
+  `Block Quotation` → `blockquote`; character styles (`Strong`, `Emphasis`,
+  `Source Text`, …) resolve through `basedOn`. Footnotes and endnotes become
+  `[n]` markers linked to a final `section[data-title="Notes"]`, because the
+  vocabulary has no note element. A list numbering format other than decimal
+  (roman, letters) becomes a decimal `ol` and is reported. Cross-paragraph
+  comment anchors, fields and text boxes are reported as limitations, never
+  silently dropped.
+- **→ pdf**: A4 with 2 cm margins, automatic page breaks, page numbers. Set in
+  the PDF base-14 fonts (Helvetica family and Courier, WinAnsi encoding), so no
+  font program is embedded and output is deterministic. Blocks: headings,
+  paragraphs with alignment, nested lists, blockquotes, code blocks, tables
+  (colspan/rowspan, header shading), rules, figures with captions, comments and
+  notes. Inline: bold/italic/mono/strike/underline, sub/sup, highlight
+  backgrounds, links as PDF annotations. Images: PNG (all colour types; alpha
+  becomes `/SMask`) and JPEG; anything else is reported and its alt text is
+  drawn. Characters outside WinAnsi are substituted (`?`, or an ASCII stand-in
+  for common arrows) and reported. PDF is a **one-way print target**: it has no
+  semantic structure to import, so the editable source remains the document.
+- **→ html**: a standalone page — the canonical stylesheet inlined, local
+  images embedded as `data:` URIs, no editor and no server.
+- **← html**: the page's `<main>`/`<article>` (else `<body>`) is mapped into the
+  vocabulary: headings, paragraphs, lists, tables (`colspan`/`rowspan`, `align`
+  → `data-align`), figures, code (a `<pre><code>` wrapper is unwrapped and its
+  language class becomes `data-lang`), links, images, quotes and asides.
+  Scripts, forms, navigation and page furniture marked in class names
+  (`mw-editsection`, `navbox`, `noprint`, …) are dropped; unknown elements are
+  unwrapped (their text stays) and reported once. `--base` resolves relative
+  URLs; `--inline-images` fetches public http(s) images only (never loopback or
+  private addresses, and every redirect hop is checked again) and local reads
+  are confined to the source directory (real path, regular file, image
+  extension, 25 MB cap).
+
+Conversion limits are part of the contract: a docx entry is inflated with a
+64 MB per-entry / 256 MB total ceiling, its XML scanner stops at depth 512, a
+PNG may declare at most 20 000 px per side and 40 million pixels, a PDF table
+materialises at most 20 000 grid slots (beyond that its text is laid out as
+paragraphs), and every skipped construct is reported. Malformed input must end
+in a warning or a usage error, never an out-of-memory kill.
 
 ## 9. Performance requirements
 
@@ -310,8 +365,9 @@ neodoc css
 - Editing: the editor mutates the live DOM; no re-parse and no re-render per
   keystroke (typing is O(1)).
 - CLI: parse + format is a single linear pass. Reference budget on a 2,000-block
-  (≈250 KB) document: `get`/`set`/`fmt` under 150 ms, `to docx` under 500 ms on a
-  modern laptop. `neodoc bench` measures this and CI asserts the budget.
+  (≈250 KB) document: `get`/`set`/`fmt` under 150 ms; `to docx`, `to pdf`,
+  `to html` and the docx import under 500 ms on a modern laptop. `neodoc bench`
+  measures this and CI asserts the budget (`test/bench.test.js`).
 
 ## 10. Conformance
 
