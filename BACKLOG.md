@@ -1,5 +1,48 @@
 # Backlog
 
+## The 2026-10-22 office-compatibility round (Google Docs + LibreOffice)
+
+Two scouts gathered documented interop facts (Google Workspace docs, tdf#, docx4j,
+pandoc and docx4j issues, LibreOffice's HTML import source) and five real
+Google-Docs-exported DOCX files were imported end to end.
+
+Fixed on the reading side — all producer noise that a real suite throws at an
+importer:
+
+- `w:highlight w:val="white"` (stamped on ordinary runs by Google Docs since a
+  2023 export change) imported as a visible highlight and re-exported yellow;
+  white/none are now "no highlight".
+- Explicit negations (`<w:strike w:val="0"/>`, `w:u w:val="none"`) read as the
+  property being ON: every GDocs list item came back struck through. ST_OnOff
+  off-switches are honored for strike/dstrike/u/b/i.
+- A Google Docs "insert horizontal line" (a VML `w:pict` rect with `o:hr`) was
+  reported as a missing image; it is an `hr`.
+- Whole-heading uniform bold (GDocs restyles headings) no longer wraps the
+  heading in `<strong>`, and edge `<w:br>` run noise at paragraph boundaries is
+  dropped.
+- Decimal measurements (`w:w="9026.0"`), `w14:paraId` without `mc:Ignorable`,
+  and complex fields written inside a single run — all tolerated, now pinned by
+  tests.
+
+Fixed on the writing side:
+
+- `w:tblW` was `auto`; Google Docs needs explicit DXA geometry, so the table and
+  grid now carry dxa widths that sum exactly (LibreOffice renders the same bytes
+  correctly).
+- THEME_CSS colors/borders now carry concrete-value fallbacks before each
+  `var()` declaration: LibreOffice's CSS1 HTML reader dropped every declaration
+  it could not resolve, which removed table borders, cell and code backgrounds.
+- `p[data-align]` had no stylesheet rule at all (alignment was only ever styled
+  on cells); `neodoc html` also duplicates `data-align` as an inline
+  `text-align` and gives `<table>` `border="1" cellspacing="0"` because Writer's
+  HTML import honors attribute geometry and inline alignment only.
+- `neodoc html` mutated the document body before `normalizeDocument` rebuilt it,
+  so local-image embedding silently never reached the output; the mutations now
+  target the rebuilt nodes.
+
+Canonical output changed: THEME_CSS fallback declarations are part of the
+canonical `<style>`, so every stored document diffs on its next write.
+
 ## The 2026-10-21 performance round (published calibration + hill climb)
 
 Published office-suite numbers used as calibration: Word opens a 500-page DOCX in

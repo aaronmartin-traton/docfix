@@ -680,6 +680,27 @@ function outputPath(flags, fallback) {
   return flags.o;
 }
 
+/**
+ * Editors whose HTML reader is CSS1-level (LibreOffice Writer) honor
+ * `text-align` only from inline styles and draw cell borders only from the
+ * `border` attribute. Browsers ignore both hints wherever THEME_CSS already
+ * speaks, so the duplicates cost a browser nothing.
+ */
+function legacyHtmlHints(nodes) {
+  for (const n of nodes) {
+    if (n.type !== 'element') continue;
+    const align = n.attrs['data-align'];
+    if (align && (n.name === 'p' || n.name === 'td' || n.name === 'th')) {
+      n.attrs.style = `text-align: ${align};`;
+    }
+    if (n.name === 'table') {
+      n.attrs.border = '1';
+      n.attrs.cellspacing = '0';
+    }
+    legacyHtmlHints(n.children || []);
+  }
+}
+
 function firstHeadingText(nodes) {
   for (const node of nodes) {
     if (node.type === 'element' && /^h[1-6]$/.test(node.name)) return textOf(node);
@@ -701,8 +722,13 @@ function cmdHtml(args) {
   const [file] = args.positional;
   if (!file) return fail('html: usage: neodoc html FILE [-o OUT]');
   const doc = openDoc(file, { serialize: false });
-  inlineLocalImages(doc.body.children, dirname(resolve(file)));
   normalizeDocument(doc.root, [], { style: 'inline' });
+  // `normalizeDocument` rebuilds head and body, so mutations must attach to the
+  // rebuilt nodes — the pre-normalize references are detached copies.
+  const html = doc.root.children.find((c) => isEl(c, 'html'));
+  const liveBody = html.children.find((c) => isEl(c, 'body')).children;
+  inlineLocalImages(liveBody, dirname(resolve(file)));
+  legacyHtmlHints(liveBody);
   const text = serialize(doc.root);
   const target = outputPath(args.flags, `${stripExt(file)}.standalone.html`);
   if (target !== '-' && resolve(target) === resolve(file)) {

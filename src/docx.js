@@ -518,7 +518,9 @@ function table(node, ctx, width = 9360) {
   const colGrid = `<w:tblGrid>${`<w:gridCol w:w="${gridW}"/>`.repeat(cols)}</w:tblGrid>`;
   const body = grid.map((slots, r) => tableRow(slots, ctx, cols, {}, headerRows.has(rows[r]), width)).join('');
 
-  return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>${borders}</w:tblPr>${colGrid}${body}</w:tbl>`;
+  // Google Docs ignores `auto`/pct table widths and mangles the layout;
+  // Word and LibreOffice both honor explicit DXA widths.
+  return `<w:tbl><w:tblPr><w:tblW w:w="${width}" w:type="dxa"/>${borders}</w:tblPr>${colGrid}${body}</w:tbl>`;
 }
 
 function figure(node, ctx) {

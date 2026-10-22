@@ -307,6 +307,7 @@ neodoc css
   comments (`word/comments.xml`, `commentRangeStart/End`). `ins`/`del` become real
   tracked changes (`w:ins`/`w:del`) with author and date. `data-lang` becomes a
   "Neodoc Code" paragraph style. Table grids carry explicit column widths,
+  `w:tblW`/`w:tcW` in dxa (Google Docs ignores `auto` and percentage widths),
   `w:gridSpan`/`w:vMerge`, and `w:tblHeader` on `<thead>` rows (Word and
   LibreOffice repeat the header across pages). No loss of text content; a
   package timestamp is fixed, so the same document produces identical bytes.
@@ -322,7 +323,12 @@ neodoc css
   `mc:AlternateContent` is read once, from its fallback; paragraph-level
   `w:ins`/`w:del` become the inline mark inside each paragraph; `w:tab`,
   `w:noBreakHyphen`, `w:softHyphen` and the common Wingdings list bullets are
-  mapped, and any other symbol is reported; `NeodocCode` and `Preformatted Text`
+  mapped, and any other symbol is reported; a VML `w:pict` rect with `o:hr`
+  (Google Docs' horizontal line) is an `hr`, not a missing image; producer stamp
+  noise is ignored — explicit `w:val="0"`/`none` negations, `w:highlight
+  w:val="white"`, and decimal measurements like `w:w="9026.0"`; whole-heading
+  uniform bold/italic is read as the style, not as emphasis; `NeodocCode` and
+  `Preformatted Text`
   paragraphs → one `pre`; `Title` → `h1`; `Caption` → `figcaption`; `Quote`/
   `Block Quotation` → `blockquote`; character styles (`Strong`, `Emphasis`,
   `Source Text`, …) resolve through `basedOn`. A paragraph's `jc` is lifted to
@@ -354,7 +360,10 @@ neodoc css
   semantic structure to import, so the editable source remains the document.
 - **→ html**: a standalone page (`NAME.standalone.html`) — the canonical
   stylesheet inlined, local images embedded as `data:` URIs, no editor and no
-  server. The command refuses to write over its input.
+  server. `data-align` is duplicated as an inline `text-align` and `<table>`
+  gains `border="1" cellspacing="0"`: readers at a CSS1 level (LibreOffice
+  Writer's HTML import) honor only those forms; browsers override both from the
+  stylesheet. The command refuses to write over its input.
 - **← html**: the page's `<main>`/`<article>` (else `<body>`) is mapped into the
   vocabulary: headings, paragraphs, lists, tables (`colspan`/`rowspan`, `align`
   → `data-align`), figures, code (a `<pre><code>` wrapper is unwrapped and its

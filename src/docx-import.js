@@ -233,6 +233,8 @@ function kid(node, name) {
 }
 const has = (node, name) => kid(node, name) !== null;
 const val = (node, name) => kid(node, name)?.attrs.val;
+/** ST_OnOff: an explicit `0`/`false`/`none` is an off switch, not a missing value. */
+const off = (node) => /^(?:0|false|none)$/i.test(String(node?.attrs.val ?? ''));
 
 function descendants(node, name, out = []) {
   for (const c of node?.children || []) {
@@ -368,11 +370,17 @@ function runPropsOf(rPr) {
   if (isItalic(rPr)) props.italic = true;
   const face = String(kid(rPr, 'rFonts')?.attrs.ascii || kid(rPr, 'rFonts')?.attrs.hAnsi || '').toLowerCase();
   if (/consolas|courier|mono|menlo|monaco/.test(face)) props.mono = true;
-  if (has(rPr, 'strike') || has(rPr, 'dstrike')) props.strike = true;
-  if (has(rPr, 'u') && kid(rPr, 'u')?.attrs.val !== 'none') props.underline = true;
+  // Google Docs stamps explicit negations (`<w:strike w:val="0"/>`) on every
+  // run; an off switch must not read as the property.
+  if (has(rPr, 'strike') && !off(kid(rPr, 'strike'))) props.strike = true;
+  if (has(rPr, 'dstrike') && !off(kid(rPr, 'dstrike'))) props.strike = true;
+  if (has(rPr, 'u') && !off(kid(rPr, 'u'))) props.underline = true;
   const vert = val(rPr, 'vertAlign');
   if (vert) props.vert = vert;
-  if (has(rPr, 'highlight')) props.highlight = true;
+  // Google Docs writes `<w:highlight w:val="white"/>` on ordinary runs; white
+  // and none highlight nothing, so they must not become a visible `<mark>`.
+  const hl = kid(rPr, 'highlight')?.attrs.val;
+  if (has(rPr, 'highlight') && hl !== 'white' && hl !== 'none') props.highlight = true;
   return props;
 }
 
@@ -460,8 +468,8 @@ function loadComments(ctx) {
   }
 }
 
-const isBold = (rPr) => has(rPr, 'b') && val(rPr, 'b') !== '0' && val(rPr, 'b') !== 'false';
-const isItalic = (rPr) => has(rPr, 'i') && val(rPr, 'i') !== '0' && val(rPr, 'i') !== 'false';
+const isBold = (rPr) => has(rPr, 'b') && !off(kid(rPr, 'b'));
+const isItalic = (rPr) => has(rPr, 'i') && !off(kid(rPr, 'i'));
 
 function drawingToImg(drawing, ctx) {
   const blip = firstDeep(drawing, 'blip');
@@ -555,6 +563,13 @@ function runNodes(run, ctx, base = {}) {
       case 'tab': out.push(textNode('\t')); break;
       case 'br': out.push(el('br', {}, [])); break;
       case 'drawing': case 'pict': {
+        // Google Docs draws its "insert horizontal line" as a VML rect with
+        // `o:hr`, not as a paragraph border; that is an `<hr>`, not an image.
+        const rect = c.name === 'pict' ? firstDeep(c, 'rect') : null;
+        if (rect && /^(?:t(?:rue)?|1)$/i.test(String(rect.attrs.hr || ''))) {
+          out.push(el('hr', {}, []));
+          break;
+        }
         const img = drawingToImg(c, ctx);
         if (img) out.push(img);
         else ctx.warnings.push('an embedded image could not be resolved and is missing');
@@ -678,23 +693,23 @@ function paragraphNode(p, ctx) {
   const JC = { end: 'right', right: 'right', center: 'center', start: 'left', left: 'left' };
   const jc = JC[val(pPr, 'jc') || ''];
   const align = jc && jc !== 'left' ? { 'data-align': jc } : {};
-  const content = inlineOf(p, ctx);
 
   if (!textOf(p).trim() && kids(pPr, 'pBdr').length) return el('hr', {}, []);
   // A symbol has no `w:t`, so the paragraph's *content* decides emptiness: a
   // Wingdings bullet is a character even though the XML holds no text run.
+  const content = trimEdgeBreaks(inlineOf(p, ctx));
   const meaningful = content.some((c) => (c.type === 'text' ? c.text.trim() !== '' : true));
   if (!meaningful && !textOf(p).trim()) return null;
 
-  if (cls.heading) return el(`h${cls.heading}`, {}, content);
-  if (cls.title) return el('h1', {}, content);
+  if (cls.heading) return el(`h${cls.heading}`, {}, unwrapUniform(content));
+  if (cls.title) return el('h1', {}, unwrapUniform(content));
   if (cls.pre || styleId === 'NeodocCode') return el('pre', {}, content);
   const numPr = kid(pPr, 'numPr');
   if (numPr) {
     return { type: 'list-item', content, numId: val(numPr, 'numId'), ilvl: Number(val(numPr, 'ilvl') ?? 0) };
   }
   if (cls.quote) return el('blockquote', {}, [el('p', align, content)]);
-  if (cls.caption) return el('figcaption', {}, content);
+  if (cls.caption) return el('figcaption', {}, unwrapUniform(content));
   const onlyImage = content.length > 0
     && content.every((c) => (c.type === 'text' ? !c.text.trim() : c.type === 'element' && c.name === 'img'))
     && content.some((c) => c.name === 'img');
@@ -711,6 +726,23 @@ function unwrapBold(nodes) {
     else out.push(n);
   }
   return out;
+}
+
+/** A `<br>` at the very edge of a paragraph carries nothing in any consumer;
+ * producers emit them as run noise at heading and list-paragraph edges. */
+function trimEdgeBreaks(nodes) {
+  const out = [...nodes];
+  while (out.length && out[0].type === 'element' && out[0].name === 'br') out.shift();
+  while (out.length && out[out.length - 1].type === 'element' && out[out.length - 1].name === 'br') out.pop();
+  return out;
+}
+
+/** A heading or caption whose every run is bold/italic is the paragraph style
+ * talking, not emphasis (Google Docs restyles whole headings this way). */
+function unwrapUniform(nodes) {
+  if (!nodes.length || !nodes.every((n) => n.type === 'element' && (n.name === 'strong' || n.name === 'em'))) return nodes;
+  const flat = (ns) => ns.flatMap((n) => (n.type === 'element' && (n.name === 'strong' || n.name === 'em') ? flat(n.children) : [n]));
+  return flat(nodes);
 }
 
 function cellContent(tc, ctx) {

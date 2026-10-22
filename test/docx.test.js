@@ -496,3 +496,12 @@ test('a table cell with block content keeps its paragraph style, not an object',
   assert.match(doc, /<w:pStyle w:val="Normal"\/>/);
   assert.match(doc, /<w:rPr><w:b\/><\/w:rPr><w:t>head<\/w:t>/);
 });
+
+test('docx: tables carry explicit dxa widths (Google Docs ignores auto)', async () => {
+  const documentXml = text(unzip(await toDocx(body('<table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>'), {})).get('word/document.xml'));
+  const width = /<w:tblW w:w="(\d+)" w:type="dxa"\/>/.exec(documentXml);
+  assert.ok(width, 'tblW is explicit dxa');
+  const cols = [...documentXml.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)].map((m) => Number(m[1]));
+  assert.ok(cols.length >= 2);
+  assert.equal(cols.reduce((a, b) => a + b, 0), Number(width[1]), 'grid columns sum to the table width');
+});

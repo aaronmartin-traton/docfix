@@ -124,3 +124,51 @@ test('docx: a cached field result is kept without its instruction', async () => 
   assert.doesNotMatch(out, /PAGE/);
   assert.match(back.warnings.join(' | '), /fields keep their computed text/);
 });
+
+test('docx: Google Docs stamp noise does not become formatting', async () => {
+  // Google Docs writes an explicit negation (`w:val="0"`) for every property a
+  // run does not carry, and `w:highlight w:val="white"` on ordinary runs.
+  const back = await fromDocx(docx(
+    '<w:p><w:r><w:rPr><w:b w:val="0"/><w:u w:val="none"/><w:strike w:val="0"/>'
+    + '<w:highlight w:val="white"/></w:rPr><w:t>plain</w:t></w:r>'
+    + '<w:r><w:rPr><w:strike/></w:rPr><w:t> struck</w:t></w:r></w:p>',
+  ));
+  const out = serialize({ children: back.nodes });
+  assert.match(out, /<p>plain<s> struck<\/s><\/p>/);
+  assert.doesNotMatch(out, /<mark>/);
+});
+
+test('docx: a Google Docs horizontal rule is an hr, not a missing image', async () => {
+  const V = 'xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"';
+  const back = await fromDocx(docx(
+    '<w:p><w:r><w:pict><v:rect style="width:0;height:1.5pt" o:hr="t" o:hrstd="t" fillcolor="#A0A0A0" stroked="f"/></w:pict></w:r></w:p>',
+    { extra: V },
+  ));
+  assert.match(serialize({ children: back.nodes }), /<hr>/);
+  assert.deepEqual(back.warnings.filter((w) => /image/.test(w)), []);
+});
+
+test('docx: a heading the producer made uniformly bold is just a heading', async () => {
+  const styles = '<?xml version="1.0" encoding="UTF-8"?><w:styles ' + W + '>'
+    + '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style>'
+    + '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/></w:style></w:styles>';
+  const back = await fromDocx(docx(
+    '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Typed </w:t></w:r>'
+    + '<w:r><w:rPr><w:b/></w:rPr><w:t>title</w:t></w:r></w:p>'
+    + '<w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>plain</w:t></w:r>'
+    + '<w:r><w:rPr><w:b/></w:rPr><w:t> with one bold run</w:t></w:r></w:p>',
+    { 'word/styles.xml': styles },
+  ));
+  const out = serialize({ children: back.nodes });
+  assert.match(out, /<h1>Typed title<\/h1>/);
+  assert.match(out, /<h2>plain<strong> with one bold run<\/strong><\/h2>/);
+});
+
+test('docx: producer decimal measurements are tolerated', async () => {
+  // Google Docs writes `w:w="9026.0"`-style values that strict OOXML tooling rejects.
+  const back = await fromDocx(docx(
+    '<w:p><w:pPr><w:numPr><w:ilvl w:val="0.0"/><w:numId w:val="1.0"/></w:numPr></w:pPr>'
+    + '<w:r><w:t>measured</w:t></w:r></w:p>',
+  ));
+  assert.match(serialize({ children: back.nodes }), /<li>measured<\/li>/);
+});
