@@ -5,8 +5,13 @@ export type OutputFormat = 'md' | 'json' | 'redline';
 
 export type ProfileChoice = 'auto' | 'generic' | 'ae';
 
+export type WordCommandName = 'status' | 'snapshot' | 'publish' | 'apply' | 'fields';
+
+export type IfOpen = 'fail' | 'close';
+
 export interface CliArgs {
-  readonly command: 'diff' | 'inspect' | 'plan' | 'patch' | 'verify' | 'help' | 'version';
+  readonly command: 'diff' | 'inspect' | 'plan' | 'patch' | 'verify' | 'word' | 'help' | 'version';
+  readonly wordCommand: WordCommandName | undefined;
   readonly sources: readonly string[];
   readonly mergeRequest: string | undefined;
   readonly pathFilter: string | undefined;
@@ -19,6 +24,7 @@ export interface CliArgs {
   readonly dpi: number;
   readonly outDir: string | undefined;
   readonly strictIdentity: boolean;
+  readonly strict: boolean;
   readonly outputPath: string | undefined;
   readonly hunks: string | undefined;
   readonly source: string | undefined;
@@ -28,10 +34,40 @@ export interface CliArgs {
   readonly tracked: boolean;
   readonly dryRun: boolean;
   readonly wordCheck: boolean;
+  readonly ifOpen: IfOpen;
+  readonly keepOpen: boolean;
 }
 
-const VALUE_FLAGS = new Set(['profile', 'view', 'format', 'max-lines', 'dpi', 'out', 'mr', 'path', 'output', 'hunks', 'source', 'ops', 'author']);
-const BOOLEAN_FLAGS = new Set(['help', 'version', 'detail', 'render', 'strict-identity', 'direct', 'tracked', 'dry-run', 'word-check']);
+const VALUE_FLAGS = new Set([
+  'profile',
+  'view',
+  'format',
+  'max-lines',
+  'dpi',
+  'out',
+  'mr',
+  'path',
+  'output',
+  'hunks',
+  'source',
+  'ops',
+  'author',
+  'if-open',
+]);
+
+const BOOLEAN_FLAGS = new Set([
+  'help',
+  'version',
+  'detail',
+  'render',
+  'strict-identity',
+  'strict',
+  'direct',
+  'tracked',
+  'dry-run',
+  'word-check',
+  'keep-open',
+]);
 
 type FlagValue = string | true;
 
@@ -63,7 +99,6 @@ function readFlags(argv: readonly string[]): ParsedFlags {
     const name = arg === '-o' ? 'output' : arg.slice(2);
 
     if (!VALUE_FLAGS.has(name) && !BOOLEAN_FLAGS.has(name)) throw new DocxError('USAGE', `Unknown option: ${arg}.`);
-
 
     if (BOOLEAN_FLAGS.has(name)) {
       flags.set(name, true);
@@ -100,7 +135,17 @@ function commandName(positionals: readonly string[], flags: ReadonlyMap<string, 
 
   if (command === 'diff' || command === 'inspect' || command === 'plan' || command === 'patch' || command === 'verify') return command;
 
-  throw new DocxError('USAGE', 'Expected command: diff, inspect, plan, patch, or verify.');
+  if (command === 'word') return 'word';
+
+  throw new DocxError('USAGE', 'Expected command: diff, inspect, plan, patch, verify, or word.');
+}
+
+function wordCommandName(positionals: readonly string[]): WordCommandName {
+  const name = positionals[1];
+
+  if (name === 'status' || name === 'snapshot' || name === 'publish' || name === 'apply' || name === 'fields') return name;
+
+  throw new DocxError('USAGE', 'Usage: docxtool word status|snapshot|publish|apply|fields <DOC> ...');
 }
 
 function profileChoice(flags: ReadonlyMap<string, FlagValue>): ProfileChoice {
@@ -133,15 +178,43 @@ function outputFormat(flags: ReadonlyMap<string, FlagValue>): OutputFormat {
   throw new DocxError('USAGE', '--format must be md, json, or redline.');
 }
 
+function ifOpenChoice(flags: ReadonlyMap<string, FlagValue>): IfOpen {
+  const value = optionValue(flags, 'if-open');
+
+  if (value === undefined || value === 'fail') return 'fail';
+
+  if (value === 'close') return value;
+
+  throw new DocxError('USAGE', '--if-open must be fail or close.');
+}
+
+function wordSources(command: WordCommandName, positionals: readonly string[]): string[] {
+  const sources = positionals.slice(2);
+
+  if (command === 'publish' || command === 'apply') {
+    if (sources.length !== 2) {
+      throw new DocxError('USAGE', `Usage: docxtool word ${command} <DOC> <${command === 'apply' ? 'OPS' : 'PATCHED'}>.`);
+    }
+
+    return sources;
+  }
+
+  if (sources.length !== 1) throw new DocxError('USAGE', `Usage: docxtool word ${command} <DOC>.`);
+
+  return sources;
+}
+
 export function parseArgs(argv: readonly string[]): CliArgs {
   const { positionals, flags } = readFlags(argv);
   const command = commandName(positionals, flags);
+  const wordCommand = command === 'word' ? wordCommandName(positionals) : undefined;
   const profile = profileChoice(flags);
   const view = viewChoice(flags);
   const format = outputFormat(flags);
   const detail = hasOption(flags, 'detail');
   const render = hasOption(flags, 'render');
   const strictIdentity = hasOption(flags, 'strict-identity');
+  const strict = hasOption(flags, 'strict');
   const maxLinesValue = optionValue(flags, 'max-lines');
   const dpiValue = optionValue(flags, 'dpi');
   const maxLines = maxLinesValue === undefined ? 200 : parsePositiveInteger('max-lines', maxLinesValue);
@@ -159,7 +232,13 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   const tracked = !direct;
   const dryRun = hasOption(flags, 'dry-run');
   const wordCheck = hasOption(flags, 'word-check');
+  const ifOpen = ifOpenChoice(flags);
+  const keepOpen = hasOption(flags, 'keep-open');
   const hasRenderOption = hasOption(flags, 'dpi') || hasOption(flags, 'out');
+  const wordApply = command === 'word' && wordCommand === 'apply';
+  const wordPublish = command === 'word' && wordCommand === 'publish';
+  const wordSnapshot = command === 'word' && wordCommand === 'snapshot';
+  const wordFields = command === 'word' && wordCommand === 'fields';
 
   if (!render && hasRenderOption) throw new DocxError('USAGE', '--dpi and --out require --render.');
 
@@ -181,19 +260,39 @@ export function parseArgs(argv: readonly string[]): CliArgs {
 
   if (source !== undefined && command !== 'patch') throw new DocxError('USAGE', '--source is only valid with patch.');
 
-  if (opsPath !== undefined && command !== 'verify') throw new DocxError('USAGE', '--ops is only valid with verify.');
-
-  if ((direct || trackedOption || dryRun) && command !== 'patch') throw new DocxError('USAGE', '--direct, --tracked, and --dry-run are only valid with patch.');
-
-  if (wordCheck && command !== 'patch' && !(command === 'diff' && format === 'redline')) throw new DocxError('USAGE', '--word-check is only valid with patch or redline diff.');
-
-  if (author !== undefined && command !== 'patch' && command !== 'verify' && !(command === 'diff' && format === 'redline')) {
-    throw new DocxError('USAGE', '--author is only valid with patch, verify, or redline diff.');
+  if (opsPath !== undefined && command !== 'verify' && !wordPublish) {
+    throw new DocxError('USAGE', '--ops is only valid with verify or word publish.');
   }
 
-  if (outputPath !== undefined && command !== 'plan' && command !== 'patch' && !(command === 'diff' && format === 'redline')) {
-    throw new DocxError('USAGE', '-o is only valid with plan, patch, or redline diff.');
+  if ((direct || trackedOption) && command !== 'patch' && !wordApply) {
+    throw new DocxError('USAGE', '--direct and --tracked are only valid with patch or word apply.');
   }
+
+  if (dryRun && command !== 'patch' && !wordFields) {
+    throw new DocxError('USAGE', '--dry-run is only valid with patch or word fields.');
+  }
+
+  if (wordCheck && command !== 'patch' && !wordApply && !(command === 'diff' && format === 'redline')) {
+    throw new DocxError('USAGE', '--word-check is only valid with patch, redline diff, or word apply.');
+  }
+
+  if (author !== undefined && command !== 'patch' && command !== 'verify' && !wordApply && !(command === 'diff' && format === 'redline')) {
+    throw new DocxError('USAGE', '--author is only valid with patch, verify, redline diff, or word apply.');
+  }
+
+  if (outputPath !== undefined && command !== 'plan' && command !== 'patch' && !wordSnapshot && !(command === 'diff' && format === 'redline')) {
+    throw new DocxError('USAGE', '-o is only valid with plan, patch, word snapshot, or redline diff.');
+  }
+
+  if (command === 'word' && outputPath === undefined && wordSnapshot) {
+    throw new DocxError('USAGE', 'Usage: docxtool word snapshot <DOC> -o OUT.docx.');
+  }
+
+  if (hasOption(flags, 'if-open') && !wordPublish) throw new DocxError('USAGE', '--if-open is only valid with word publish.');
+
+  if (keepOpen && !wordApply) throw new DocxError('USAGE', '--keep-open is only valid with word apply.');
+
+  if (strict && !wordSnapshot) throw new DocxError('USAGE', '--strict is only valid with word snapshot.');
 
   if ((mergeRequest !== undefined || pathFilter !== undefined) && command !== 'diff') throw new DocxError('USAGE', '--mr and --path are only valid with diff.');
 
@@ -217,6 +316,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
 
   const common = {
     command,
+    wordCommand,
     mergeRequest: undefined,
     pathFilter: undefined,
     profile,
@@ -228,6 +328,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     dpi,
     outDir,
     strictIdentity,
+    strict,
     outputPath,
     hunks,
     source,
@@ -237,9 +338,13 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     tracked,
     dryRun,
     wordCheck,
+    ifOpen,
+    keepOpen,
   };
 
   if (command === 'help' || command === 'version') return { ...common, sources: [] };
+
+  if (command === 'word' && wordCommand !== undefined) return { ...common, sources: wordSources(wordCommand, positionals) };
 
   if (command === 'inspect') {
     if (positionals.length !== 2) throw new DocxError('USAGE', 'Usage: docxtool inspect <DOC>.');

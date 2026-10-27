@@ -12,7 +12,10 @@ export type DocxErrorCode =
   | 'PATCH_CONFLICT'
   | 'ANCHOR_NOT_FOUND'
   | 'ANCHOR_AMBIGUOUS'
-  | 'VERIFY_FAILED';
+  | 'VERIFY_FAILED'
+  | 'WORD_FAILED'
+  | 'WORD_DOC_DIRTY'
+  | 'WORD_UNAVAILABLE';
 
 export class DocxError extends Error {
   constructor(

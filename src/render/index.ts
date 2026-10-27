@@ -74,7 +74,8 @@ async function hashPages(pages: readonly string[]): Promise<string[]> {
   }));
 }
 
-async function stopRecordedWordProcess(pidFile: string): Promise<void> {
+/** Kills the WINWORD process a render/bridge run recorded, only when PID and start ticks match. */
+export async function stopRecordedWordProcess(pidFile: string): Promise<void> {
   let record: string;
 
   try {

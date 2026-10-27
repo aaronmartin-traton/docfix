@@ -60,6 +60,24 @@ bun src/main.ts diff --mr group/project!123 --path req/ --format json
 
 Modified and renamed documents are diffed; added and deleted documents are summarized. `--render` renders both versions and includes page comparisons. `--dpi 72` sets rendering resolution, and `--out DIR` chooses where rendered files and page-diff images are written. Without `--out`, render artifacts go under the system temporary directory. Rendering requires Microsoft Word to be installed (it need not be on `PATH`) and Windows PowerShell.
 
+Work with a document that is open in Microsoft Word, or with the saved file's identity, fields, and snapshot:
+
+```powershell
+bun src/main.ts word status req/AE576_Brake_Function_Switch_Handler_3120519.docx
+bun src/main.ts word snapshot req/AE576_Brake_Function_Switch_Handler_3120519.docx -o live-buffer.docx --strict
+bun src/main.ts word publish req/AE576_Brake_Function_Switch_Handler_3120519.docx patched.docx --ops changes.jsonl
+bun src/main.ts word apply req/AE576_Brake_Function_Switch_Handler_3120519.docx changes.jsonl --word-check
+bun src/main.ts word fields req/AE576_Brake_Function_Switch_Handler_3120519.docx --dry-run
+```
+
+`word` commands drive Word through Windows PowerShell 5.1 and only ever touch the document named on the command line. `status` reports whether Word already has the file open, whether its buffer is dirty, its `ReadOnly`/`TrackRevisions` state, and Word's current user name. `snapshot` writes the live buffer (`Document.WordOpenXML`) to a DOCX without saving; `--strict` fails when the converted package is missing relationship parts that its XML references. `publish` verifies the patched file before replacing anything: with `--ops` it must be exactly that patch of the live document; without, it must parse and introduce no new identity, metadata, label, or custom-XML guard finding.
+
+Publish takes the shortest safe route. When no WINWORD process exists, or the file is not open in Word, the patched bytes are swapped in with one atomic replace (about 2 s) and Word is never started. When the file is open, Word closes it, the bytes are replaced, and it reopens (about 10 s). A dirty buffer is never overwritten silently: `--if-open fail` (default) refuses with `WORD_DOC_DIRTY` (exit 1), and `--if-open close` saves the buffer first, then proceeds only when the saved file is byte-identical to the file the patch was verified against. Any other save means edits made after the patch was planned would be discarded, so the command refuses instead. For a document that is open with unsaved work, run `word snapshot`, plan and patch from that snapshot, then publish.
+
+`apply` runs the ops in Word itself with Track Changes (default) or `--direct`, saves with `Document.Save()`, and then verifies the saved result against the ops; `--keep-open` leaves the document open and `--word-check` opens the saved file again without repair. `fields` refreshes body and header/footer fields with Track Changes temporarily off and restores it. Word's user name is never changed: `--author` on `word apply` requires Word to already use that name.
+
+Word rewrites metadata, package parts, sections, custom XML, existing revision markup, `[Content_Types].xml`, relationship parts, `docProps`, `docMetadata`, and `word/media` on every save, and normalizes punctuation (`0x00 - ` to `0x00- `); those differences are reported as `word-save` warnings. Content changes outside the applied ops, guard findings, and unparseable output stay violations (exit 4, with the file already saved). Every WINWORD process a command starts is stopped, including a second automation process; processes that existed beforehand are never touched, and Word's `UserName`, options, and registry are never changed. `word` commands need Microsoft Word and Windows PowerShell.
+
 Markdown reports use a 200-line budget by default. Set `--max-lines N` to change it or use `--detail` to disable truncation. JSON reports contain the full diff result and are not line-budgeted. `--strict-identity` preserves the report but exits with code 4 when an identity guard error is found.
 
 Show options and version:
@@ -77,10 +95,8 @@ bun src/main.ts --version
 | 1 | Source, parsing, rendering, or other operational failure |
 | 2 | Invalid command or usage |
 | 3 | Source not found |
-| 4 | Patch verification failed (`VERIFY_FAILED`) or `diff --strict-identity` found an identity guard error |
-
-Errors are written to stderr as `error[CODE]: message`. When `--format json` is selected, an error object is also written to stdout.
+| 4 | Patch verification failed (`VERIFY_FAILED`), an identity guard error with `--strict-identity`, or a failed `word publish`/`word apply` verification |
 
 ## Limitations
 
-This release supports headless patching and tracked redline generation. Non-compilable hunk families are reported as skipped and remain visible when the redline is compared with the target. The live Microsoft Word bridge is planned for M3. Page rendering and `--word-check` require Windows, PowerShell, and Microsoft Word.
+This release supports headless patching, tracked redline generation, and a local Microsoft Word bridge (`word status|snapshot|publish|apply|fields`). Non-compilable hunk families are reported as skipped and remain visible when the redline is compared with the target. Page rendering, `--word-check`, and the `word` commands require Windows, Windows PowerShell 5.1, and Microsoft Word. SharePoint checkout/check-in and upload-new-version are not implemented.

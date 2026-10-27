@@ -1,0 +1,386 @@
+import { DocxError } from '../errors.ts';
+import { diffModels } from '../diff/index.ts';
+import type { Hunk, HunkKind } from '../diff/types.ts';
+import type { Comment, DocModel } from '../model/types.ts';
+import type { AppliedOp } from '../patch/types.ts';
+import type { Op } from '../plan/types.ts';
+import type { Profile } from '../profiles/types.ts';
+import { verifyPatch } from '../verify/index.ts';
+import type { VerifyReport, VerifyViolation, VerifyWarning } from '../verify/index.ts';
+import { commentComIndex, resolveComHints } from './locators.ts';
+import type { ComOperation } from './types.ts';
+
+export interface ComApplyPlan {
+  readonly operations: readonly ComOperation[];
+  /** Expected `AppliedOp[]` of the same operations, for post-apply verification. */
+  readonly applied: readonly AppliedOp[];
+}
+
+interface MatchFields {
+  find?: string;
+  occurrence?: number;
+}
+
+interface AnchorFields {
+  after?: string;
+  before?: string;
+}
+
+interface CompiledOperation {
+  readonly operation: ComOperation;
+  readonly touched: readonly string[];
+}
+
+type Compilation =
+  | { readonly supported: true; readonly compiled: CompiledOperation }
+  | { readonly supported: false; readonly reason: string };
+
+/**
+ * Word re-serializes these on every save; they are not content edits made by the ops.
+ */
+const WORD_SERIALIZATION_KINDS: ReadonlySet<HunkKind> = new Set<HunkKind>(['metadata', 'part', 'revision', 'section']);
+
+/**
+ * Whether Word's own save can legitimately produce this hunk kind in the original view: package
+ * parts, core properties, existing revision markup, comment threads (comments are not revisions),
+ * and field/section bookkeeping. Body content kinds stay violations so a tracked op that Word
+ * applied directly is caught.
+ */
+function isWordSaveViewKind(kind: HunkKind): boolean {
+  switch (kind) {
+    case 'metadata':
+    case 'part':
+    case 'revision':
+    case 'comment':
+    case 'field':
+    case 'section':
+      return true;
+    case 'paragraph':
+    case 'table':
+    case 'row':
+    case 'cell':
+    case 'requirement':
+    case 'media':
+      return false;
+  }
+}
+
+function unsupported(reason: string): Compilation {
+  return { supported: false, reason };
+}
+
+function compiled(operation: ComOperation, touched: readonly string[]): Compilation {
+  return { supported: true, compiled: { operation, touched } };
+}
+
+function matchFields(find: string | undefined, occurrence: number | undefined): MatchFields {
+  const fields: MatchFields = {};
+
+  if (find !== undefined) fields.find = find;
+
+  if (occurrence !== undefined) fields.occurrence = occurrence;
+
+  return fields;
+}
+
+function anchorFields(after: string | undefined, before: string | undefined): AnchorFields {
+  const fields: AnchorFields = {};
+
+  if (after !== undefined) fields.after = after;
+
+  if (before !== undefined) fields.before = before;
+
+  return fields;
+}
+
+function commentAnchor(comment: Comment | undefined): readonly string[] {
+  return comment?.anchorLoc === undefined ? [] : [comment.anchorLoc];
+}
+
+function compileOperation(model: DocModel, op: Op, tracked: boolean): Compilation {
+  if (op.tracked !== undefined && op.tracked !== tracked) {
+    return unsupported('per-op "tracked" is not supported by the Word executor; choose it for the whole run with --direct');
+  }
+
+  switch (op.op) {
+    case 'replaceText': {
+      const resolved = resolveComHints(model, op.loc);
+
+      if (!resolved.supported) return resolved;
+
+      return compiled(
+        { op: 'replaceText', loc: op.loc, text: op.text, ...matchFields(op.find, op.occurrence), ...resolved.hint },
+        [op.loc],
+      );
+    }
+
+    case 'setCell': {
+      const resolved = resolveComHints(model, op.loc);
+
+      if (!resolved.supported) return resolved;
+
+      if (resolved.hint.cellIndex === undefined) return unsupported('setCell requires a cell locator');
+
+      return compiled({ op: 'setCell', loc: op.loc, text: op.text, ...resolved.hint }, [op.loc]);
+    }
+
+    case 'insertRow': {
+      const table = resolveComHints(model, op.table);
+      const anchorLoc = op.after ?? op.before;
+
+      if (!table.supported) return table;
+
+      if (table.hint.tableIndex === undefined) return unsupported(`${op.table} is not a table locator`);
+
+      if (anchorLoc === undefined) return unsupported('insertRow requires after or before');
+
+      const anchor = resolveComHints(model, anchorLoc);
+
+      if (!anchor.supported) return anchor;
+
+      if (anchor.hint.rowIndex === undefined) return unsupported(`${anchorLoc} is not a row locator`);
+
+      const hints = op.after === undefined
+        ? { tableIndex: table.hint.tableIndex, beforeRowIndex: anchor.hint.rowIndex }
+        : { tableIndex: table.hint.tableIndex, afterRowIndex: anchor.hint.rowIndex };
+
+      return compiled(
+        { op: 'insertRow', table: op.table, cells: op.cells, ...anchorFields(op.after, op.before), ...hints },
+        [anchorLoc, op.table],
+      );
+    }
+
+    case 'deleteRow': {
+      const resolved = resolveComHints(model, op.loc);
+
+      if (!resolved.supported) return resolved;
+
+      if (resolved.hint.tableIndex === undefined || resolved.hint.rowIndex === undefined) {
+        return unsupported('deleteRow requires a row locator');
+      }
+
+      return compiled({ op: 'deleteRow', loc: op.loc, ...resolved.hint }, [op.loc]);
+    }
+
+    case 'insertParagraphs': {
+      const anchorLoc = op.after ?? op.before;
+
+      if (anchorLoc === undefined) return unsupported('insertParagraphs requires after or before');
+      const anchor = resolveComHints(model, anchorLoc);
+
+      if (!anchor.supported) return anchor;
+
+      if (anchor.hint.paragraphIndex === undefined) return unsupported(`${anchorLoc} is not a paragraph locator`);
+
+      const hints = op.after === undefined
+        ? { beforeParagraphIndex: anchor.hint.paragraphIndex }
+        : { afterParagraphIndex: anchor.hint.paragraphIndex };
+
+      return compiled(
+        { op: 'insertParagraphs', paragraphs: op.paragraphs, ...anchorFields(op.after, op.before), ...hints },
+        [anchorLoc],
+      );
+    }
+
+    case 'addComment': {
+      const resolved = resolveComHints(model, op.loc);
+
+      if (!resolved.supported) return resolved;
+
+      return compiled(
+        { op: 'addComment', loc: op.loc, text: op.text, ...matchFields(op.find, op.occurrence), ...resolved.hint },
+        [op.loc],
+      );
+    }
+
+    case 'replyComment': {
+      const comment = model.comments.find((item) => item.id === op.comment);
+
+      return compiled(
+        { op: 'replyComment', comment: op.comment, text: op.text, commentId: commentComIndex(model, op.comment) },
+        commentAnchor(comment),
+      );
+    }
+
+    case 'resolveComment':
+      return compiled(
+        { op: 'resolveComment', comment: op.comment, commentId: commentComIndex(model, op.comment) },
+        commentAnchor(model.comments.find((item) => item.id === op.comment)),
+      );
+
+    case 'reopenComment':
+      return compiled(
+        { op: 'reopenComment', comment: op.comment, commentId: commentComIndex(model, op.comment) },
+        commentAnchor(model.comments.find((item) => item.id === op.comment)),
+      );
+
+    case 'deleteComment':
+      return compiled(
+        { op: 'deleteComment', comment: op.comment, commentId: commentComIndex(model, op.comment) },
+        commentAnchor(model.comments.find((item) => item.id === op.comment)),
+      );
+
+    default:
+      return unsupported('the Word executor does not support this operation type');
+  }
+}
+
+/**
+ * Maps ops to Word COM operations. Nothing runs when any op is unsupported: the whole plan is
+ * rejected with one USAGE error that lists every rejected op, id, and reason.
+ */
+export function planComApply(model: DocModel, ops: readonly Op[], tracked: boolean): ComApplyPlan {
+  const operations: ComOperation[] = [];
+  const applied: AppliedOp[] = [];
+  const rejected: string[] = [];
+
+  for (let index = 0; index < ops.length; index += 1) {
+    const op = ops[index];
+
+    if (op === undefined) continue;
+    const compilation = compileOperation(model, op, tracked);
+
+    if (!compilation.supported) {
+      rejected.push(`#${index} ${op.id === undefined ? op.op : `${op.op} (${op.id})`}: ${compilation.reason}`);
+      continue;
+    }
+
+    operations.push(compilation.compiled.operation);
+    applied.push({ index, op, touched: compilation.compiled.touched });
+  }
+
+  if (rejected.length > 0) {
+    throw new DocxError('USAGE', `Word COM apply cannot run these operations: ${rejected.join('; ')}.`);
+  }
+
+  return { operations, applied };
+}
+
+function warning(check: string, message: string, hunk: string | undefined): VerifyWarning {
+  return hunk === undefined ? { check, message } : { check, message, hunk };
+}
+
+function normalizePunctuation(text: string): string {
+  return text
+    .replaceAll(/[\u2010-\u2015\u2212]/gu, '-')
+    .replaceAll(/[\u2018\u2019\u201A\u201B\u201C\u201D\u201E\u201F]/gu, '\'')
+    .replaceAll('\u00A0', ' ')
+    .replaceAll('\u2009', ' ')
+    .replaceAll('\u200B', '')
+    .replaceAll(/\s+/gu, '');
+}
+
+/**
+ * Word normalizes punctuation when it saves a document with tracked changes: `0x00 - No` becomes
+ * `0x00- No`, NBSPs and dash variants are rewritten. Such a hunk must not read as an escape, but
+ * any difference in words still does.
+ */
+function isPunctuationOnlyChange(oldText: string | undefined, newText: string | undefined): boolean {
+  if (oldText === undefined || newText === undefined) return false;
+
+  return normalizePunctuation(oldText) === normalizePunctuation(newText);
+}
+
+/**
+ * Package members Word rewrites on every save, whatever the content: the content-type map, every
+ * relationship part (Word reorders and re-IDs them), and the core/app property parts.
+ */
+const WORD_SERIALIZED_PARTS: readonly string[] = [
+  '[Content_Types].xml',
+  'word/settings.xml',
+  'word/webSettings.xml',
+  'word/fontTable.xml',
+];
+
+export function isWordSerializedMember(message: string): boolean {
+  const match = /ZIP member (\S+) changed/u.exec(message);
+  const name = match?.[1];
+
+  if (name === undefined) return false;
+
+  return WORD_SERIALIZED_PARTS.includes(name)
+    || name.endsWith('.rels')
+    || name.startsWith('docProps/')
+    || name.startsWith('docMetadata/')
+    || name.startsWith('word/media/');
+}
+
+/**
+ * Post-apply verification for a document Word saved. Word rewrites package parts, core
+ * properties, and existing revision markup on save, so those are reported as warnings; content
+ * changes outside every applied op stay violations.
+ */
+export function verifyWordApply(
+  input: DocModel,
+  output: DocModel,
+  applied: readonly AppliedOp[],
+  tracked: boolean,
+  profile: Profile,
+): VerifyReport {
+  // No `changedParts` here: Word rewrites package members on save, so the caller's list would
+  // silence exactly the drift this check exists to report. The ops' own parts are what verifyPatch
+  // should expect to change.
+  const report = verifyPatch(input, output, applied, tracked, profile);
+
+  if (report.status === 'PASS') return report;
+
+  const serializationHunks = new Set<string>();
+  const acceptedHunks = new Map<string, Hunk>();
+  const originalViewKinds = new Map<string, HunkKind>();
+
+  for (const hunk of diffModels(input, output, profile, 'accepted', 'input', 'output').hunks) {
+    acceptedHunks.set(hunk.id, hunk);
+
+    if (WORD_SERIALIZATION_KINDS.has(hunk.kind)) serializationHunks.add(hunk.id);
+  }
+
+  for (const hunk of diffModels(input, output, profile, 'original', 'input', 'output').hunks) {
+    originalViewKinds.set(hunk.id, hunk.kind);
+  }
+
+  const violations: VerifyViolation[] = [];
+  const warnings: VerifyWarning[] = [...report.warnings];
+
+  for (const violation of report.violations) {
+    if (violation.check === 'planned-scope' && violation.hunk !== undefined && serializationHunks.has(violation.hunk)) {
+      warnings.push(warning('word-save', `Word re-serialized this hunk when saving: ${violation.message}`, violation.hunk));
+      continue;
+    }
+
+    if (violation.check === 'planned-scope' && violation.hunk !== undefined) {
+      const hunk = acceptedHunks.get(violation.hunk);
+
+      if (hunk !== undefined && isPunctuationOnlyChange(hunk.oldText, hunk.newText)) {
+        warnings.push(warning('word-save', `Word normalized punctuation when saving: ${violation.message}`, violation.hunk));
+        continue;
+      }
+    }
+
+    if (violation.check === 'guard' && violation.message.startsWith('CUSTOMXML_CHANGED')) {
+      warnings.push(warning('word-save', `Word re-serialized custom XML when saving: ${violation.message}`, violation.hunk));
+      continue;
+    }
+
+    // Word rewrites every part it can re-serialize when it saves, so byte-identity of untouched
+    // package members cannot hold for a Word save. Content checks above stay strict.
+    if (violation.check === 'untouched-parts') {
+      const kind = isWordSerializedMember(violation.message) ? 'always rewrites' : 'also rewrote';
+
+      warnings.push(warning('word-save', `Word ${kind} this package member when saving: ${violation.message}`, violation.hunk));
+      continue;
+    }
+
+    if (violation.check === 'tracked-original-view') {
+      const kind = violation.hunk === undefined ? undefined : originalViewKinds.get(violation.hunk);
+
+      if (kind !== undefined && isWordSaveViewKind(kind)) {
+        warnings.push(warning('word-save', `Word normalized existing revision markup: ${violation.message}`, violation.hunk));
+        continue;
+      }
+    }
+
+    violations.push(violation);
+  }
+
+  return { status: violations.length === 0 ? 'PASS' : 'FAIL', violations, warnings };
+}

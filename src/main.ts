@@ -1,6 +1,6 @@
 import { DocxError } from './errors.ts';
 import { parseArgs } from './cli/args.ts';
-import { HELP, runDiff, runInspect, runPatch, runPlan, runVerify, VERSION } from './cli/commands.ts';
+import { HELP, runDiff, runInspect, runPatch, runPlan, runVerify, runWord, VERSION } from './cli/commands.ts';
 
 function requestsJson(argv: readonly string[]): boolean {
   for (let index = 0; index < argv.length - 1; index += 1) {
@@ -49,6 +49,8 @@ export async function runCli(argv: readonly string[]): Promise<number> {
     if (args.command === 'patch') return await runPatch(args);
 
     if (args.command === 'verify') return await runVerify(args);
+
+    if (args.command === 'word') return await runWord(args);
 
     return await runInspect(args);
   } catch (error) {

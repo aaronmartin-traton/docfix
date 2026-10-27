@@ -22,6 +22,7 @@ import { loadMergeRequestDocs, loadSource } from '../sources/index.ts';
 import type { MrDocPair } from '../sources/index.ts';
 import { verifyPatch } from '../verify/index.ts';
 import type { VerifyReport, VerifyViolation } from '../verify/index.ts';
+import { wordApply, wordFields, wordPublish, wordSnapshot, wordStatus } from '../word/index.ts';
 import type { CliArgs } from './args.ts';
 
 export const HELP = `docxtool — inspect, compare, and patch Word documents
@@ -34,6 +35,11 @@ Usage:
   docxtool plan <A> <B> [--hunks h3,h7|all] [-o OPS]
   docxtool patch <DOC> <OPS> -o OUT [--source B] [--direct] [--author NAME] [--dry-run] [--word-check]
   docxtool verify <IN> <OUT> [--ops OPS]
+  docxtool word status <DOC>
+  docxtool word snapshot <DOC> -o OUT.docx [--strict]
+  docxtool word publish <DOC> <PATCHED> [--ops OPS] [--if-open fail|close]
+  docxtool word apply <DOC> <OPS> [--direct] [--author NAME] [--keep-open] [--word-check]
+  docxtool word fields <DOC> [--dry-run]
 
 Sources may be files or <rev>:<path> Git revisions.
 
@@ -44,6 +50,10 @@ Options:
   -o OUT                    Write operations, a patch, or a redline document
   --source B                Source document for copy operations
   --direct                  Apply untracked/direct changes (default: tracked)
+  --ops OPS                 Operations file (verify, word publish)
+  --if-open fail|close      Refuse (default) or save a dirty open document before word publish
+  --keep-open               Leave the Word document open after word apply
+  --strict                  Exit 1 when word snapshot misses relationship parts
   --author NAME             Override the resolved Word author
   --dry-run                 Verify and report without writing a patched file
   --word-check              Open the verified output in Microsoft Word
@@ -62,6 +72,11 @@ Examples:
   docxtool patch old.docx changes.jsonl -o patched.docx --word-check
   docxtool diff old.docx new.docx --format redline -o redline.docx
   docxtool verify old.docx patched.docx --ops changes.jsonl
+  docxtool word status req/live.docx
+  docxtool word snapshot req/live.docx -o live-buffer.docx --strict
+  docxtool word publish req/live.docx patched.docx --ops changes.jsonl
+  docxtool word apply req/live.docx changes.jsonl --word-check
+  docxtool word fields req/live.docx --dry-run
 `;
 
 export const VERSION = '0.1.0';
@@ -525,6 +540,137 @@ export async function runInspect(args: CliArgs): Promise<number> {
 
   if (args.format === 'json') writeOutput(formatInspectJson(result));
   else writeOutput(formatInspectMarkdown(result, args.detail, args.maxLines));
+
+  return 0;
+}
+
+function publishFailureReport(message: string): VerifyReport {
+  return { status: 'FAIL', violations: [{ check: 'patched-model', message }], warnings: [] };
+}
+
+async function loadWordPatched(spec: string): Promise<LoadedModel | VerifyReport> {
+  try {
+    return await loadModelSource(spec);
+  } catch (error) {
+    if (error instanceof DocxError && error.code !== 'CORRUPT_ZIP' && error.code !== 'XML_SYNTAX' && error.code !== 'NOT_ZIP') throw error;
+    const message = error instanceof Error ? error.message : String(error);
+
+    return publishFailureReport(`Patched file could not be loaded as a DOCX package: ${message}`);
+  }
+}
+
+async function runWordPublish(args: CliArgs): Promise<number> {
+  const docSpec = args.sources[0];
+  const patchedSpec = args.sources[1];
+
+  if (docSpec === undefined || patchedSpec === undefined) {
+    throw new DocxError('USAGE', 'Usage: docxtool word publish <DOC> <PATCHED> [--ops OPS] [--if-open fail|close].');
+  }
+
+  const input = await loadModelSource(docSpec);
+  const patched = await loadWordPatched(patchedSpec);
+
+  if ('status' in patched) return finishVerification(patched);
+
+  const profile = selectedProfile('auto', input.model, 'accepted', patched.model);
+  const ops = args.opsPath === undefined ? undefined : await readOperationFile(args.opsPath);
+  const author = await resolveAuthor(args.author);
+
+  const outcome = await wordPublish({
+    docPath: input.label,
+    patchedPath: patched.label,
+    input: input.model,
+    patched: patched.model,
+    ops,
+    profile,
+    ifOpen: args.ifOpen,
+    context: { author: author.author, initials: author.initials, date: isoNow(), tracked: true },
+  });
+
+  if (!outcome.verified) return finishVerification(outcome.report);
+
+  writeOutput(JSON.stringify({ plan: outcome.plan, published: outcome.published, verification: outcome.report }, null, 2));
+
+  return 0;
+}
+
+async function runWordApply(args: CliArgs): Promise<number> {
+  const docSpec = args.sources[0];
+  const opsSpec = args.sources[1];
+
+  if (docSpec === undefined || opsSpec === undefined) {
+    throw new DocxError('USAGE', 'Usage: docxtool word apply <DOC> <OPS> [--direct] [--author NAME] [--keep-open] [--word-check].');
+  }
+
+  const target = await loadModelSource(docSpec);
+  const ops = await readOperationFile(opsSpec);
+  const profile = selectedProfile('auto', target.model, 'accepted', undefined);
+
+  const outcome = await wordApply({
+    path: target.label,
+    model: target.model,
+    ops,
+    tracked: args.tracked,
+    keepOpen: args.keepOpen,
+    profile,
+    author: args.author,
+  });
+
+  let report = outcome.report;
+
+  if (report.status === 'PASS' && args.wordCheck) {
+    const issue = await wordCheck(await readFile(target.label), target.label);
+
+    if (issue !== undefined) report = { ...report, status: 'FAIL', violations: [...report.violations, issue] };
+  }
+
+  writeOutput(JSON.stringify({ applied: outcome.applied, verification: report }, null, 2));
+
+  if (report.status !== 'PASS') {
+    process.stderr.write(`error[VERIFY_FAILED]: ${report.violations[0]?.message ?? 'Post-apply verification failed; the document is already saved.'}\n`);
+
+    return 4;
+  }
+
+  return 0;
+}
+
+export async function runWord(args: CliArgs): Promise<number> {
+  const subcommand = args.wordCommand;
+  const spec = args.sources[0];
+
+  if (subcommand === undefined) throw new DocxError('USAGE', 'Usage: docxtool word status|snapshot|publish|apply|fields <DOC>.');
+
+  if (subcommand === 'publish') return runWordPublish(args);
+
+  if (subcommand === 'apply') return runWordApply(args);
+
+  if (spec === undefined) throw new DocxError('USAGE', `Usage: docxtool word ${subcommand} <DOC>.`);
+
+  if (subcommand === 'status') {
+    writeOutput(JSON.stringify(await wordStatus(spec), null, 2));
+
+    return 0;
+  }
+
+  if (subcommand === 'fields') {
+    writeOutput(JSON.stringify(await wordFields(spec, !args.dryRun), null, 2));
+
+    return 0;
+  }
+
+  const outPath = args.outputPath;
+
+  if (outPath === undefined) throw new DocxError('USAGE', 'Usage: docxtool word snapshot <DOC> -o OUT.docx.');
+  const snapshot = await wordSnapshot(spec, outPath);
+
+  writeOutput(JSON.stringify(snapshot, null, 2));
+
+  if (snapshot.missingRelationshipParts.length === 0) return 0;
+  const message = `Snapshot package is missing relationship parts: ${snapshot.missingRelationshipParts.join(', ')}.`;
+
+  if (args.strict) throw new DocxError('WORD_FAILED', message);
+  process.stderr.write(`warning[WORD_RELATIONSHIPS]: ${message}\n`);
 
   return 0;
 }

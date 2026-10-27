@@ -1,7 +1,7 @@
 ---
 name: docx-diff
 description: Compare DOCX versions, review AE requirement changes, inspect merge-request document edits, and confirm edits stayed within intended content.
-compatibility: Windows; docxtool on PATH (install via tools\Install-BAUtils.ps1 -Tool docx-tools); Microsoft Word only for --render/--word-check.
+compatibility: Windows; docxtool on PATH (install via tools\Install-BAUtils.ps1 -Tool docx-tools); Microsoft Word only for --render/--word-check and the word snapshot/apply/fields commands.
 ---
 
 # DOCX Diff

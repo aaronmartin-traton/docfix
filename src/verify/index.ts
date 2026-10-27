@@ -416,7 +416,8 @@ function guardKey(finding: GuardFinding): string {
   return `${finding.code}\u0000${finding.severity}\u0000${finding.message}`;
 }
 
-function newGuardFindings(input: DocModel, output: DocModel, profile: Profile): GuardFinding[] {
+/** Findings `runGuard` reports for `output` that `runGuard` does not already report for `input`. */
+export function newGuardFindings(input: DocModel, output: DocModel, profile: Profile): GuardFinding[] {
   const baselineCounts = new Map<string, number>();
 
   for (const finding of runGuard(input, input, profile)) {

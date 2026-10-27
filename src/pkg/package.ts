@@ -32,7 +32,8 @@ function normalizePart(part: string): string {
   return part.startsWith('/') ? part.slice(1) : part;
 }
 
-function relationshipPart(source: string): string {
+/** `word/document.xml` → `word/_rels/document.xml.rels`; the package root maps to `_rels/.rels`. */
+export function relationshipPart(source: string): string {
   if (source.length === 0) return '_rels/.rels';
 
   const separator = source.lastIndexOf('/');
