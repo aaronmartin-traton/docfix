@@ -376,11 +376,11 @@ function applyNormalization(xml: string, target: TargetFormat, changes: readonly
 
 /** Set the table width in tblPr/tblW. */
 function setTableWidth(xml: string, width: number): string {
-  const tblWRegex = /(<w:tblW[^>]*\bw:)(w)="(\d+)"/u;
+  const tblWRegex = /(<w:tblW[^>]*\bw:)(w)="(\d+)"(.*?w:type=")(\w+)"/u;
   const match = tblWRegex.exec(xml);
 
   if (match !== null && match[3] !== String(width)) {
-    return xml.replace(tblWRegex, `${match[1]}${width}`);
+    return xml.replace(tblWRegex, `${match[1]}${match[2]}="${width}"${match[4]}dxa"`);
   }
 
   // No tblW element — insert one into tblPr.
