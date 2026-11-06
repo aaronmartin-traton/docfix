@@ -5,7 +5,7 @@ export type OutputFormat = 'md' | 'json' | 'redline';
 
 export type ProfileChoice = 'auto' | 'generic' | 'ae';
 
-export type WordCommandName = 'status' | 'snapshot' | 'publish' | 'apply' | 'fields';
+export type WordCommandName = 'status' | 'snapshot' | 'publish' | 'apply' | 'fields' | 'save';
 
 export type IfOpen = 'fail' | 'close';
 
@@ -143,9 +143,9 @@ function commandName(positionals: readonly string[], flags: ReadonlyMap<string, 
 function wordCommandName(positionals: readonly string[]): WordCommandName {
   const name = positionals[1];
 
-  if (name === 'status' || name === 'snapshot' || name === 'publish' || name === 'apply' || name === 'fields') return name;
+  if (name === 'status' || name === 'snapshot' || name === 'publish' || name === 'apply' || name === 'fields' || name === 'save') return name;
 
-  throw new DocxError('USAGE', 'Usage: docxtool word status|snapshot|publish|apply|fields <DOC> ...');
+  throw new DocxError('USAGE', 'Usage: docxtool word status|snapshot|publish|apply|fields|save <DOC> ...');
 }
 
 function profileChoice(flags: ReadonlyMap<string, FlagValue>): ProfileChoice {

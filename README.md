@@ -26,6 +26,10 @@ bun src/main.ts diff old.docx new.docx --format json
 
 A source may be a filesystem path or `<rev>:<path>` resolved from the current Git repository. Profile selection defaults to `ae` when AE identity or AER requirement identifiers are present, otherwise `generic`; the selected profile is printed in the report. Use `--profile generic|ae` to override it. The default view is `accepted`; `--view original` compares original text.
 
+### Library normalizer
+
+The library-level `normalizeRequirementTables` API preserves explicit numeric `w:type="dxa"` widths by default. It normalizes auto or missing widths to 9360 dxa; pass `{ preserveWidths: false }` to force 9360 dxa on explicit widths. Paragraph `spacingAfter` is unchanged by default and can be enabled with `{ applySpacing: true }`; it does not create separation between adjacent tables.
+
 Plan and apply headless edits, verify an existing output, or generate a tracked redline:
 
 ```powershell
@@ -64,13 +68,14 @@ Work with a document that is open in Microsoft Word, or with the saved file's id
 
 ```powershell
 bun src/main.ts word status req/AE576_Brake_Function_Switch_Handler_3120519.docx
+bun src/main.ts word save req/AE576_Brake_Function_Switch_Handler_3120519.docx
 bun src/main.ts word snapshot req/AE576_Brake_Function_Switch_Handler_3120519.docx -o live-buffer.docx --strict
 bun src/main.ts word publish req/AE576_Brake_Function_Switch_Handler_3120519.docx patched.docx --ops changes.jsonl
 bun src/main.ts word apply req/AE576_Brake_Function_Switch_Handler_3120519.docx changes.jsonl --word-check
 bun src/main.ts word fields req/AE576_Brake_Function_Switch_Handler_3120519.docx --dry-run
 ```
 
-`word` commands drive Word through Windows PowerShell 5.1 and only ever touch the document named on the command line. `status` reports whether Word already has the file open, whether its buffer is dirty, its `ReadOnly`/`TrackRevisions` state, and Word's current user name. `snapshot` writes the live buffer (`Document.WordOpenXML`) to a DOCX without saving; `--strict` fails when the converted package is missing relationship parts that its XML references. `publish` verifies the patched file before replacing anything: with `--ops` it must be exactly that patch of the live document; without, it must parse and introduce no new identity, metadata, label, or custom-XML guard finding.
+`word` commands drive Word through Windows PowerShell 5.1 and only ever touch the document named on the command line. `status` reports whether Word already has the file open, whether its buffer is dirty, its `ReadOnly`/`TrackRevisions` state, and Word's current user name. `save` saves the document buffer only when it is dirty; Word opens and closes the file if it was not already open. `snapshot` writes the live buffer (`Document.WordOpenXML`) to a DOCX without saving; `--strict` fails when the converted package is missing relationship parts that its XML references. `publish` verifies the patched file before replacing anything: with `--ops` it must be exactly that patch of the live document; without, it must parse and introduce no new identity, metadata, label, or custom-XML guard finding.
 
 Publish takes the shortest safe route. When no WINWORD process exists, or the file is not open in Word, the patched bytes are swapped in with one atomic replace (about 2 s) and Word is never started. When the file is open, Word closes it, the bytes are replaced, and it reopens (about 10 s). A dirty buffer is never overwritten silently: `--if-open fail` (default) refuses with `WORD_DOC_DIRTY` (exit 1), and `--if-open close` saves the buffer first, then proceeds only when the saved file is byte-identical to the file the patch was verified against. Any other save means edits made after the patch was planned would be discarded, so the command refuses instead. For a document that is open with unsaved work, run `word snapshot`, plan and patch from that snapshot, then publish.
 
@@ -99,4 +104,4 @@ bun src/main.ts --version
 
 ## Limitations
 
-This release supports headless patching, tracked redline generation, and a local Microsoft Word bridge (`word status|snapshot|publish|apply|fields`). Non-compilable hunk families are reported as skipped and remain visible when the redline is compared with the target. Page rendering, `--word-check`, and the `word` commands require Windows, Windows PowerShell 5.1, and Microsoft Word. SharePoint checkout/check-in and upload-new-version are not implemented.
+This release supports headless patching, tracked redline generation, and a local Microsoft Word bridge (`word status|save|snapshot|publish|apply|fields`). Non-compilable hunk families are reported as skipped and remain visible when the redline is compared with the target. Page rendering, `--word-check`, and the `word` commands require Windows, Windows PowerShell 5.1, and Microsoft Word. SharePoint checkout/check-in and upload-new-version are not implemented.

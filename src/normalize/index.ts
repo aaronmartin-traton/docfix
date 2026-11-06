@@ -1,6 +1,10 @@
-import { NS, type Splice, type XmlDocument, type XmlElement } from '../xml/index.ts';
+import { applySplices, NS } from '../xml/index.ts';
+import type { Splice, XmlAttr, XmlDocument, XmlElement } from '../xml/types.ts';
 import type { DocModel, Table } from '../model/types.ts';
 import type { Profile, Requirement } from '../profiles/types.ts';
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 /** AE99974 formatting constants: single-column requirement table, 9360 dxa (6.5 inches at 1440 dxa/inch). */
 const REQ_TABLE_WIDTH = 9360;
@@ -48,6 +52,10 @@ interface TargetFormat {
   readonly cellMarginTop: number;
   readonly cellMarginBottom: number;
   readonly spacingAfter: number;
+  /** When true, explicit table widths (w:type="dxa") are preserved. Only auto-width tables get the target. */
+  readonly preserveWidths: boolean;
+  /** When true, paragraph spacing after the last paragraph in a requirement cell is normalized. */
+  readonly applySpacing: boolean;
 }
 
 const DEFAULT_TARGET: TargetFormat = {
@@ -58,6 +66,8 @@ const DEFAULT_TARGET: TargetFormat = {
   cellMarginTop: REQ_CELL_MARGIN_TOP,
   cellMarginBottom: REQ_CELL_MARGIN_BOTTOM,
   spacingAfter: REQ_SPACING_AFTER,
+  preserveWidths: true,
+  applySpacing: false,
 };
 
 /**
@@ -132,6 +142,15 @@ function numAttr(el: XmlElement, local: string, ns?: string): number | undefined
   return undefined;
 }
 
+/** Get the first direct child element with the given namespace/local, or undefined. */
+function childElement(parent: XmlElement, ns: string, local: string): XmlElement | undefined {
+  for (const child of parent.children) {
+    if (child.kind === 'element' && child.ns === ns && child.local === local) return child;
+  }
+
+  return undefined;
+}
+
 /**
  * Check if a table already has the target formatting.
  * Returns the list of changes that would be made (empty if already normalized).
@@ -146,13 +165,17 @@ function changesNeeded(table: Table, target: TargetFormat): string[] {
 
     if (tblW !== undefined && tblW.kind === 'element') {
       const width = numAttr(tblW, 'w', NS.w);
+      const type = tblW.attr(NS.w, 'type');
 
-      if (width !== target.tableWidth) changes.push('table width');
+      if (!(target.preserveWidths && type === 'dxa' && width !== undefined)
+        && (width !== target.tableWidth || type !== 'dxa')) {
+        changes.push('table width');
+      }
     } else {
       changes.push('table width');
     }
-
     // Check table borders.
+
     const tblBorders = tblPr.children.find(c => c.kind === 'element' && c.ns === NS.w && c.local === 'tblBorders');
 
     if (tblBorders !== undefined && tblBorders.kind === 'element') {
@@ -208,7 +231,9 @@ function changesNeeded(table: Table, target: TargetFormat): string[] {
   }
 
   // Check spacing after the table (via paragraph spacing of the last paragraph in the last cell).
-  if (row !== undefined) {
+  // Only applied when the caller explicitly requests it — internal spacing does not
+  // create separation between adjacent requirement tables.
+  if (target.applySpacing && row !== undefined) {
     const cell = row.cells[0];
 
     if (cell !== undefined && cell.blocks.length > 0) {
@@ -236,6 +261,7 @@ function changesNeeded(table: Table, target: TargetFormat): string[] {
 
   return changes;
 }
+
 
 /**
  * Normalize recognized AE requirement tables toward AE99974 formatting.
@@ -332,7 +358,7 @@ function generateNormalizingSplices(table: Table, target: TargetFormat, doc: Xml
   const start = table.el.start;
   const end = table.el.end;
   const xml = doc.text(start, end);
-  const newXml = applyNormalization(xml, target, changes);
+  const newXml = applyNormalization(xml, target, changes, table.el);
 
   if (newXml !== xml) {
     splices.push({ start, end, insert: newXml });
@@ -348,12 +374,12 @@ function generateNormalizingSplices(table: Table, target: TargetFormat, doc: Xml
  * properties that need changing, leaving all other XML (including unknown
  * properties, comments, and revision marks) untouched.
  */
-function applyNormalization(xml: string, target: TargetFormat, changes: readonly string[]): string {
+function applyNormalization(xml: string, target: TargetFormat, changes: readonly string[], tableEl: XmlElement): string {
   let result = xml;
 
   // Normalize table width: ensure tblPr/tblW has the target width.
   if (changes.includes('table width')) {
-    result = setTableWidth(result, target.tableWidth);
+    result = setTableWidth(result, target.tableWidth, target.preserveWidths, tableEl);
   }
 
   // Normalize table borders: ensure tblPr/tblBorders has consistent border sizes.
@@ -374,45 +400,131 @@ function applyNormalization(xml: string, target: TargetFormat, changes: readonly
   return result;
 }
 
-/** Set the table width in tblPr/tblW. */
-function setTableWidth(xml: string, width: number): string {
-  const tblWRegex = /(<w:tblW[^>]*\bw:)(w)="(\d+)"(.*?w:type=")(\w+)"/u;
-  const match = tblWRegex.exec(xml);
+/** Set the table width on a tblW element.
+ *
+ * Tag-bounded edit via the XML tree: finds the tblW element by namespace
+ * and local name, mutates its attribute offset ranges, and emits splices
+ * to keep everything else byte-identical. This avoids fragile regex matching
+ * on attribute order, extra attributes, and quotation style.
+ */
+function setTableWidth(xml: string, width: number, preserveWidths: boolean, table: XmlElement): string {
+  const source = encoder.encode(xml);
+  const prefixEnd = table.name.indexOf(':');
 
-  if (match !== null && match[3] !== String(width)) {
-    return xml.replace(tblWRegex, `${match[1]}${match[2]}="${width}"${match[4]}dxa"`);
-  }
+  if (prefixEnd < 1) return xml;
 
-  // No tblW element — insert one into tblPr.
-  const tblPrRegex = /<w:tblPr(?:\s[^>]*)?>/u;
-  const tblPrMatch = tblPrRegex.exec(xml);
+  const prefix = `${table.name.slice(0, prefixEnd)}:`;
+  const tblPr = childElement(table, NS.w, 'tblPr');
+  const tblW = tblPr === undefined ? undefined : childElement(tblPr, NS.w, 'tblW');
 
-  if (tblPrMatch !== null) {
-    const tblPr = tblPrMatch[0];
+  if (tblW === undefined) {
+    const widthXml = `<${prefix}tblW ${prefix}w="${width}" ${prefix}type="dxa"/>`;
 
-    if (tblPr.endsWith('/>')) {
-      // Self-closing — convert to open/close with the width.
-      const open = tblPr.slice(0, -2) + `><w:tblW w:w="${width}" w:type="dxa"/></w:tblPr>`;
+    if (tblPr === undefined) {
+      const grid = childElement(table, NS.w, 'tblGrid');
+      const insertionPoint = (grid?.start ?? table.openEnd) - table.start;
+      const tblPrXml = `<${prefix}tblPr>${widthXml}</${prefix}tblPr>`;
 
-      return xml.replace(tblPr, open);
+      return decoder.decode(applySplices(source, [{
+        start: insertionPoint,
+        end: insertionPoint,
+        insert: tblPrXml,
+      }]));
     }
 
-    const open = tblPr + `<w:tblW w:w="${width}" w:type="dxa"/>`;
+    const tblPrStart = tblPr.start - table.start;
+    const tblPrOpenEnd = tblPr.openEnd - table.start;
+    const selfClosing = source[tblPrOpenEnd - 2] === 0x2f;
 
-    return xml.replace(tblPr, open);
+    if (selfClosing) {
+      const openTag = decoder.decode(source.subarray(tblPrStart, tblPrOpenEnd));
+      const expanded = `${openTag.slice(0, -2)}>${widthXml}</${tblPr.name}>`;
+
+      return decoder.decode(applySplices(source, [{
+        start: tblPrStart,
+        end: tblPrOpenEnd,
+        insert: expanded,
+      }]));
+    }
+
+    const insertionPoint = tblPr.closeStart - table.start;
+
+    return decoder.decode(applySplices(source, [{
+      start: insertionPoint,
+      end: insertionPoint,
+      insert: widthXml,
+    }]));
   }
 
-  // No tblPr — insert one before tblGrid.
-  const tblGridRegex = /<w:tblGrid\b/u;
-  const tblGridMatch = tblGridRegex.exec(xml);
+  const widthAttr = tblW.attrs.find(attribute => attribute.ns === NS.w && attribute.local === 'w');
+  const typeAttr = tblW.attrs.find(attribute => attribute.ns === NS.w && attribute.local === 'type');
 
-  if (tblGridMatch !== null) {
-    const tblPr = `<w:tblPr><w:tblW w:w="${width}" w:type="dxa"/></w:tblPr>`;
-
-    return xml.replace(tblGridMatch[0], `${tblPr}${tblGridMatch[0]}`);
+  if (preserveWidths && typeAttr?.value === 'dxa' && widthAttr !== undefined
+    && Number.isFinite(Number(widthAttr.value))) {
+    return xml;
   }
 
-  return xml;
+  const splices: Splice[] = [];
+
+  for (const attribute of tblW.attrs) {
+    if (attribute.ns !== NS.w) continue;
+
+    if (attribute.local === 'w' && attribute.value !== String(width)) {
+      splices.push(attributeValueSplice(source, table.start, attribute, String(width)));
+    } else if (attribute.local === 'type' && attribute.value !== 'dxa') {
+      splices.push(attributeValueSplice(source, table.start, attribute, 'dxa'));
+    }
+  }
+
+  const missingAttributes: string[] = [];
+
+  if (widthAttr === undefined) missingAttributes.push(`${prefix}w="${width}"`);
+
+  if (typeAttr === undefined) missingAttributes.push(`${prefix}type="dxa"`);
+
+  if (missingAttributes.length > 0) {
+    const openEnd = tblW.openEnd - table.start;
+    const closingBracket = openEnd - 1;
+
+    const insertionPoint = source[closingBracket - 1] === 0x2f
+      ? closingBracket - 1
+      : closingBracket;
+
+    splices.push({
+      start: insertionPoint,
+      end: insertionPoint,
+      insert: ` ${missingAttributes.join(' ')}`,
+    });
+  }
+
+  if (splices.length === 0) return xml;
+
+  return decoder.decode(applySplices(source, splices));
+}
+
+function attributeValueSplice(source: Uint8Array, baseOffset: number, attribute: XmlAttr, value: string): Splice {
+  const attributeEnd = attribute.end - baseOffset;
+  let cursor = attribute.start - baseOffset;
+
+  while (cursor < attributeEnd && source[cursor] !== 0x3d) cursor += 1;
+
+  if (cursor === attributeEnd) return { start: cursor, end: attributeEnd, insert: value };
+  cursor += 1;
+
+  while (cursor < attributeEnd && (
+    source[cursor] === 0x20
+    || source[cursor] === 0x09
+    || source[cursor] === 0x0a
+    || source[cursor] === 0x0d
+  )) {
+    cursor += 1;
+  }
+
+  return {
+    start: cursor + 1,
+    end: attributeEnd - 1,
+    insert: value,
+  };
 }
 
 /** Set table borders in tblPr/tblBorders. */
@@ -534,7 +646,7 @@ function setSpacingAfter(xml: string, after: number): string {
         pXml = pXml.replace(spacingTag, spacingTag.replace(/\/>$/u, ` w:after="${after}"/>`).replace(/>$/u, ` w:after="${after}">`));
       }
 
-      return xml.replace(pXml === lastP[0] ? lastP[0] : pXml, pXml);
+      return xml.replace(lastP[0], pXml);
     }
   }
 

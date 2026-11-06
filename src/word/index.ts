@@ -14,7 +14,7 @@ import { isWordProcessRunning, planPublish, publishDocument, replaceFileAtomical
 import type { PublishOutcome, PublishPlan } from './publish.ts';
 import type { PartBlob } from './flat-opc.ts';
 import { auditRelationshipParts } from './flat-opc.ts';
-import type { WordApply, WordFields, WordSnapshot, WordStatus } from './types.ts';
+import type { WordApply, WordFields, WordSave, WordSnapshot, WordStatus } from './types.ts';
 import type { PatchContext } from '../patch/index.ts';
 import type { VerifyReport } from '../verify/index.ts';
 
@@ -50,7 +50,7 @@ export { planPublish, publishDocument, replaceFileAtomically, verifyPublish } fr
 
 export type { PublishOutcome, PublishPlan } from './publish.ts';
 
-export type { ComHints, ComOperation, WordApply, WordFields, WordPublish, WordSnapshot, WordStatus } from './types.ts';
+export type { ComHints, ComOperation, WordApply, WordFields, WordPublish, WordSave, WordSnapshot, WordStatus } from './types.ts';
 
 export interface WordPublishRequest {
   readonly docPath: string;
@@ -110,6 +110,12 @@ export async function wordStatus(path: string, options?: WordBridgeOptions): Pro
   const absolute = await requireWordFile(path);
 
   return runWordCommand('status', { path: absolute }, options);
+}
+
+export async function wordSave(path: string, options?: WordBridgeOptions): Promise<WordSave> {
+  const absolute = await requireWordFile(path);
+
+  return runWordCommand('save', { path: absolute }, options);
 }
 
 /**

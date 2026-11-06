@@ -22,7 +22,7 @@ import { loadMergeRequestDocs, loadSource } from '../sources/index.ts';
 import type { MrDocPair } from '../sources/index.ts';
 import { verifyPatch } from '../verify/index.ts';
 import type { VerifyReport, VerifyViolation } from '../verify/index.ts';
-import { wordApply, wordFields, wordPublish, wordSnapshot, wordStatus } from '../word/index.ts';
+import { wordApply, wordFields, wordPublish, wordSave, wordSnapshot, wordStatus } from '../word/index.ts';
 import type { CliArgs } from './args.ts';
 
 export const HELP = `docxtool — inspect, compare, and patch Word documents
@@ -36,6 +36,7 @@ Usage:
   docxtool patch <DOC> <OPS> -o OUT [--source B] [--direct] [--author NAME] [--dry-run] [--word-check]
   docxtool verify <IN> <OUT> [--ops OPS]
   docxtool word status <DOC>
+  docxtool word save <DOC>
   docxtool word snapshot <DOC> -o OUT.docx [--strict]
   docxtool word publish <DOC> <PATCHED> [--ops OPS] [--if-open fail|close]
   docxtool word apply <DOC> <OPS> [--direct] [--author NAME] [--keep-open] [--word-check]
@@ -73,6 +74,7 @@ Examples:
   docxtool diff old.docx new.docx --format redline -o redline.docx
   docxtool verify old.docx patched.docx --ops changes.jsonl
   docxtool word status req/live.docx
+  docxtool word save req/live.docx
   docxtool word snapshot req/live.docx -o live-buffer.docx --strict
   docxtool word publish req/live.docx patched.docx --ops changes.jsonl
   docxtool word apply req/live.docx changes.jsonl --word-check
@@ -639,7 +641,7 @@ export async function runWord(args: CliArgs): Promise<number> {
   const subcommand = args.wordCommand;
   const spec = args.sources[0];
 
-  if (subcommand === undefined) throw new DocxError('USAGE', 'Usage: docxtool word status|snapshot|publish|apply|fields <DOC>.');
+  if (subcommand === undefined) throw new DocxError('USAGE', 'Usage: docxtool word status|save|snapshot|publish|apply|fields <DOC>.');
 
   if (subcommand === 'publish') return runWordPublish(args);
 
@@ -649,6 +651,12 @@ export async function runWord(args: CliArgs): Promise<number> {
 
   if (subcommand === 'status') {
     writeOutput(JSON.stringify(await wordStatus(spec), null, 2));
+
+    return 0;
+  }
+
+  if (subcommand === 'save') {
+    writeOutput(JSON.stringify(await wordSave(spec), null, 2));
 
     return 0;
   }

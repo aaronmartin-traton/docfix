@@ -81,6 +81,7 @@ describe('docxtool CLI', () => {
 
     expect(help.code).toBe(0);
     expect(help.stdout).toContain('Usage:');
+    expect(help.stdout).toContain('word save <DOC>');
     expect(version.code).toBe(0);
     expect(version.stdout.trim()).toBe('0.1.0');
   });
@@ -161,6 +162,13 @@ describe('docxtool CLI', () => {
     const value = JSON.parse(result.stdout);
     expect(result.code).toBe(3);
     expect(value.error.code).toBe('SOURCE_NOT_FOUND');
+    expect(result.stderr).toContain('error[SOURCE_NOT_FOUND]:');
+  });
+
+  test('routes word save through document-path validation', async () => {
+    const result = await runCli('word', 'save', join(directory, 'missing.docx'));
+
+    expect(result.code).toBe(3);
     expect(result.stderr).toContain('error[SOURCE_NOT_FOUND]:');
   });
 });

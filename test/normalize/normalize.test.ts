@@ -69,6 +69,19 @@ function formattedReqTable(content: string): string {
   ].join('');
 }
 
+function widthVariantDoc(widthXml: string | undefined, content = reqBlock('AER99974_1', 'Brake pressure', 'Body text.', 'TW2701')): Uint8Array {
+  const defaultWidth = `<w:tblW w:w="9360" w:type="dxa"/>`;
+  const table = formattedReqTable(content).replace(defaultWidth, widthXml ?? '');
+
+  const parts = new Map<string, string>([
+    ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="${CT_NS}"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>`],
+    ['_rels/.rels', packageRels()],
+    ['word/document.xml', documentXml(table)],
+  ]);
+
+  return buildDocx(parts);
+}
+
 /** A multi-row table (not a requirement table — should be skipped). */
 function multiRowTable(): string {
   const row = (text: string) => `<w:tr><w:tc><w:tcPr><w:tcW w:w="3600" w:type="dxa"/></w:tcPr>${para(text)}</w:tc></w:tr>`;
@@ -185,6 +198,21 @@ function zipWithMainPart(original: Uint8Array, newMainPart: Uint8Array): Uint8Ar
   const changes = new Map<string, Uint8Array | null>([[pkg.mainPart, newMainPart]]);
 
   return writeZip(pkg.zip, changes);
+}
+
+function normalizeMainPart(
+  bytes: Uint8Array,
+  target: { readonly preserveWidths?: boolean; readonly applySpacing?: boolean } = {},
+) {
+  const input = model(bytes);
+  const result = normalizeRequirementTables(input, aeProfile, target);
+  const mainBytes = applySplices(input.pkg.bytes(input.pkg.mainPart), result.splices);
+
+  return { ...result, mainBytes };
+}
+
+function tableWidthTag(xml: string): string | undefined {
+  return /<w:tblW\b[^>]*\/>/u.exec(xml)?.[0];
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────
@@ -312,4 +340,69 @@ describe('AE requirement table normalization', () => {
     expect(afterParts).toEqual(beforeParts);
     expect(afterRels).toEqual(beforeRels);
   });
+
+  test('preserves explicit dxa widths unless width forcing is opted into', () => {
+    const original = widthVariantDoc(`<w:tblW w:w="7200" w:type="dxa"/>`);
+    const preserved = normalizeMainPart(original);
+
+    expect(preserved.report.changed).toBe(false);
+    expect(preserved.splices).toHaveLength(0);
+    expect(tableWidthTag(new TextDecoder().decode(preserved.mainBytes))).toBe(`<w:tblW w:w="7200" w:type="dxa"/>`);
+
+    const forced = normalizeMainPart(original, { preserveWidths: false });
+
+    expect(tableWidthTag(new TextDecoder().decode(forced.mainBytes))).toBe(`<w:tblW w:w="9360" w:type="dxa"/>`);
+  });
+
+  test('converts auto widths while preserving attribute order and quote style', () => {
+    const original = widthVariantDoc(`<w:tblW w:type='auto' w:custom='retain' w:w='9360'/>`);
+    const result = normalizeMainPart(original);
+
+    expect(result.report.changed).toBe(true);
+    expect(tableWidthTag(new TextDecoder().decode(result.mainBytes))).toBe(`<w:tblW w:type='dxa' w:custom='retain' w:w='9360'/>`);
+  });
+
+  test('adds missing tblW attributes without dropping existing attributes', () => {
+    const original = widthVariantDoc(`<w:tblW w:custom='retain'/>`);
+    const result = normalizeMainPart(original);
+
+    expect(tableWidthTag(new TextDecoder().decode(result.mainBytes))).toBe(`<w:tblW w:custom='retain' w:w="9360" w:type="dxa"/>`);
+  });
+
+  test('inserts a missing tblW into tblPr', () => {
+    const original = widthVariantDoc(undefined);
+    const result = normalizeMainPart(original);
+
+    expect(tableWidthTag(new TextDecoder().decode(result.mainBytes))).toBe(`<w:tblW w:w="9360" w:type="dxa"/>`);
+  });
+
+  test('normalizing an auto width is idempotent', () => {
+    const original = widthVariantDoc(`<w:tblW w:type="auto" w:w="5000"/>`);
+    const first = normalizeMainPart(original);
+    const second = normalizeMainPart(zipWithMainPart(original, first.mainBytes));
+
+    expect(tableWidthTag(new TextDecoder().decode(first.mainBytes))).toBe(`<w:tblW w:type="dxa" w:w="9360"/>`);
+    expect(second.report.changed).toBe(false);
+    expect(second.splices).toHaveLength(0);
+  });
+
+  test('does not apply spacingAfter by default; explicit opt-in updates it', () => {
+    const content = [
+      para('AER99974_1 Brake pressure'),
+      para('Body text.'),
+      `<w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:t>Last Modified in TW2701</w:t></w:r></w:p>`,
+    ].join('');
+
+    const original = widthVariantDoc(`<w:tblW w:w="9360" w:type="dxa"/>`, content);
+    const defaultResult = normalizeMainPart(original);
+
+    expect(defaultResult.report.normalized[0]?.changes).not.toContain('spacing after');
+    expect(new TextDecoder().decode(defaultResult.mainBytes)).toContain(`<w:spacing w:after="0"/>`);
+
+    const optInResult = normalizeMainPart(original, { applySpacing: true });
+
+    expect(optInResult.report.normalized[0]?.changes).toContain('spacing after');
+    expect(new TextDecoder().decode(optInResult.mainBytes)).toContain(`<w:spacing w:after="240"/>`);
+  });
+
 });
