@@ -31,6 +31,7 @@ export interface PublishParams {
   readonly path: string;
   readonly patchedPath: string;
   readonly ifOpen: 'fail' | 'close';
+  readonly expectedHash?: string | undefined;
 }
 
 export interface ApplyParams {

@@ -27,7 +27,9 @@ export async function isWordProcessRunning(): Promise<boolean> {
 
   const output = await new Response(child.stdout).text();
 
-  await child.exited;
+  const exitCode = await child.exited;
+
+  if (exitCode !== 0) throw new DocxError('WORD_FAILED', 'Could not determine whether Word is running.');
 
   return output.includes('"WINWORD.EXE"');
 }
@@ -85,12 +87,14 @@ export async function publishDocument(
   plan: PublishPlan,
   ifOpen: 'fail' | 'close' = 'fail',
   bridge?: WordBridgeOptions,
+  expectedHash?: string,
 ): Promise<PublishOutcome> {
   if (plan === 'save-close-replace-reopen') {
     const result = await runWordCommand('publish', {
       path: resolve(docPath),
       patchedPath: resolve(patchedPath),
       ifOpen,
+      expectedHash,
     }, bridge);
 
     return { action: result.action, reopened: result.reopened, savedWasDirty: result.savedWasDirty };

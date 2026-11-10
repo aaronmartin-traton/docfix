@@ -1046,6 +1046,19 @@ function Invoke-SnapshotCommand {
     }
 }
 
+function Assert-OriginalDocument {
+    param([string]$Path, [string]$ExpectedHash)
+    if ([string]::IsNullOrEmpty($ExpectedHash)) { return }
+    if ($ExpectedHash -notmatch '^[a-fA-F0-9]{64}$') { Throw-WordError 'Invalid expected document hash.' }
+    $stream = [IO.File]::OpenRead($Path)
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { $actual = ([BitConverter]::ToString($hash.ComputeHash($stream))).Replace('-', '') }
+    finally { $hash.Dispose(); $stream.Dispose() }
+    if ($actual -ine $ExpectedHash) {
+        Throw-WordError 'The document changed after verification; refusing to replace it.' 'WORD_DOC_DIRTY'
+    }
+}
+
 function Invoke-PublishCommand {
     param($Params)
     $documentPath = Resolve-RequiredFile ([string](Get-PropertyOrNull $Params 'path')) 'path'
@@ -1060,6 +1073,7 @@ function Invoke-PublishCommand {
     if ($ifOpen -ne 'fail' -and $ifOpen -ne 'close') {
         Throw-WordError "ifOpen must be 'fail' or 'close'."
     }
+    $expectedHash = [string](Get-PropertyOrNull $Params 'expectedHash')
 
     $application = $null
     try {
@@ -1078,6 +1092,7 @@ function Invoke-PublishCommand {
     }
 
     if ($null -eq $document) {
+        Assert-OriginalDocument $documentPath $expectedHash
         Replace-FileAtomically $documentPath $patchedPath
         return [ordered]@{
             ok            = $true
@@ -1097,6 +1112,7 @@ function Invoke-PublishCommand {
         $savedWasDirty = $true
         Invoke-WordCall 'document save' { $document.Save(); $true } | Out-Null
     }
+    Assert-OriginalDocument $documentPath $expectedHash
     Invoke-WordCall 'document close' { $document.Close(0); $true } | Out-Null
     $document = $null
     Replace-FileAtomically $documentPath $patchedPath

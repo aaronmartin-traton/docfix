@@ -581,8 +581,8 @@ async function runWordPublish(args: CliArgs): Promise<number> {
   const outcome = await wordPublish({
     docPath: input.label,
     patchedPath: patched.label,
-    input: input.model,
-    patched: patched.model,
+    inputBytes: input.bytes,
+    patchedBytes: patched.bytes,
     ops,
     profile,
     ifOpen: args.ifOpen,
