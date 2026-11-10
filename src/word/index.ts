@@ -1,5 +1,6 @@
-import { mkdir, readFile, stat } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { DocxError } from '../errors.ts';
 import { loadModel } from '../model/index.ts';
 import type { DocModel } from '../model/types.ts';
@@ -55,8 +56,8 @@ export type { ComHints, ComOperation, WordApply, WordFields, WordPublish, WordSa
 export interface WordPublishRequest {
   readonly docPath: string;
   readonly patchedPath: string;
-  readonly input: DocModel;
-  readonly patched: DocModel;
+  readonly inputBytes: Uint8Array;
+  readonly patchedBytes: Uint8Array;
   readonly ops: readonly Op[] | undefined;
   readonly profile: Profile;
   readonly ifOpen: 'fail' | 'close';
@@ -175,38 +176,62 @@ async function saveOpenDocument(path: string, ifOpen: 'fail' | 'close', bridge?:
 
 export async function wordPublish(request: WordPublishRequest): Promise<WordPublishOutcome> {
   const docPath = await requireWordFile(request.docPath);
-  const patchedPath = await requireWordFile(request.patchedPath);
-  const report = verifyPublish(request.input, request.patched, request.ops, request.profile, request.context);
+  await requireWordFile(request.patchedPath);
+
+  const report = verifyPublish(
+    loadModel(DocxPackage.open(request.inputBytes)),
+    loadModel(DocxPackage.open(request.patchedBytes)),
+    request.ops, request.profile, request.context,
+  );
 
   if (report.status !== 'PASS') return { verified: false, report };
 
-  const replaced: WordPublishOutcome = {
-    verified: true,
-    report,
-    plan: 'replace',
-    published: { action: 'replaced', reopened: false, savedWasDirty: false },
+  const expectedHash = new Bun.CryptoHasher('sha256').update(request.inputBytes).digest('hex');
+
+  const assertUnchanged = async (): Promise<void> => {
+    if (Buffer.compare(await readFile(docPath), request.inputBytes) !== 0) {
+      throw new DocxError('WORD_DOC_DIRTY', 'The document changed after verification; refusing to replace it.');
+    }
   };
 
-  if (!(await isWordProcessRunning())) {
-    await replaceFileAtomically(docPath, patchedPath);
+  const directory = await mkdtemp(join(tmpdir(), 'docxtool-publish-'));
+  const patchedPath = join(directory, 'verified.docx');
 
-    return replaced;
+  try {
+    await writeFile(patchedPath, request.patchedBytes);
+
+    const replaced: WordPublishOutcome = {
+      verified: true,
+      report,
+      plan: 'replace',
+      published: { action: 'replaced', reopened: false, savedWasDirty: false },
+    };
+
+    if (!(await isWordProcessRunning())) {
+      await assertUnchanged();
+      await replaceFileAtomically(docPath, patchedPath);
+
+      return replaced;
+    }
+
+    const status = await wordStatus(docPath, request.bridge);
+
+    if (!status.open) {
+      await assertUnchanged();
+      await replaceFileAtomically(docPath, patchedPath);
+
+      return replaced;
+    }
+
+    if (!status.saved) await saveOpenDocument(docPath, request.ifOpen, request.bridge);
+    await assertUnchanged();
+    const plan = planPublish({ ...status, saved: true }, request.ifOpen);
+    const published = await publishDocument(docPath, patchedPath, plan, request.ifOpen, request.bridge, expectedHash);
+
+    return { verified: true, report, plan, published };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
-
-  const status = await wordStatus(docPath, request.bridge);
-
-  if (!status.open) {
-    await replaceFileAtomically(docPath, patchedPath);
-
-    return replaced;
-  }
-
-  if (!status.saved) await saveOpenDocument(docPath, request.ifOpen, request.bridge);
-
-  const plan = planPublish({ ...status, saved: true }, request.ifOpen);
-  const published = await publishDocument(docPath, patchedPath, plan, request.ifOpen, request.bridge);
-
-  return { verified: true, report, plan, published };
 }
 
 export async function wordApply(request: WordApplyRequest): Promise<WordApplyOutcome> {

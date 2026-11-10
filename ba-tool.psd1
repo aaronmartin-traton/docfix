@@ -3,7 +3,7 @@
     Name = 'docx-tools'
     DisplayName = 'DOCX Tools'
     InstallFacts = @(
-        @{ Kind = 'BunApp'; Path = '.' }
+        @{ Kind = 'ReleaseBinary'; Path = 'dist\docxtool.exe'; Asset = 'docxtool.exe' }
     )
     CheckFacts = @(
         @{ Kind = 'Executable'; Path = 'dist\docxtool.exe'; Args = @('--help') }

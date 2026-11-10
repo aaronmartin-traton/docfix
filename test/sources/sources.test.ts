@@ -214,6 +214,7 @@ describe('GitLab merge-request sources', () => {
   let originalApiUrl: string | undefined;
   let originalToken: string | undefined;
   let unauthorized = false;
+  let redirect = false;
   const seenTokens: string[] = [];
   const seenLfs = new Set<string>();
 
@@ -264,6 +265,8 @@ describe('GitLab merge-request sources', () => {
         const mergeRequest = /^\/api\/v4\/projects\/([^/]+)\/merge_requests\/7\/changes$/.exec(url.pathname);
 
         if (mergeRequest !== null) {
+          if (redirect) return Response.redirect('https://example.invalid/token-receiver', 302);
+
           if (unauthorized) return new Response('unauthorized', { status: 401 });
 
           return Response.json({
@@ -368,5 +371,24 @@ describe('GitLab merge-request sources', () => {
     expect(errorMessage).toContain('401');
     expect(errorMessage).toContain('GITLAB_ACCESS_TOKEN');
     expect(errorMessage).not.toContain('secret-not-for-errors');
+  });
+
+  test('refuses redirects and remote plaintext GitLab APIs', async () => {
+    redirect = true;
+
+    try {
+      await expect(loadMergeRequestDocs('group/project!7', tmpdir(), undefined)).rejects.toThrow('Could not reach the GitLab source API');
+    } finally {
+      redirect = false;
+    }
+
+    const saved = Bun.env.GITLAB_API_URL;
+    Bun.env.GITLAB_API_URL = 'http://example.invalid/api/v4';
+
+    try {
+      await expect(loadMergeRequestDocs('group/project!7', tmpdir(), undefined)).rejects.toThrow('must use HTTPS');
+    } finally {
+      Bun.env.GITLAB_API_URL = saved;
+    }
   });
 });

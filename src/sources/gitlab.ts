@@ -153,6 +153,19 @@ export async function loadMergeRequestDocs(
 
   const resolvedHost = host;
   const apiBase = (apiOverride ?? `https://${host}/api/v4`).replace(/\/+$/g, '');
+  let apiUrl: URL;
+
+  try {
+    apiUrl = new URL(apiBase);
+  } catch {
+    throw new DocxError('SOURCE_FETCH', 'Invalid GitLab API URL.');
+  }
+
+  if (apiUrl.username || apiUrl.password ||
+      (apiUrl.protocol !== 'https:' && !(apiUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(apiUrl.hostname)))) {
+    throw new DocxError('SOURCE_FETCH', 'GitLab API URL must use HTTPS without embedded credentials (HTTP is allowed only on loopback).');
+  }
+
   const apiProject = encodeURIComponent(resolvedProject);
   const changesUrl = `${apiBase}/projects/${apiProject}/merge_requests/${mergeRequestIid}/changes`;
   const headers = new Headers();
@@ -164,7 +177,7 @@ export async function loadMergeRequestDocs(
     let response: Response;
 
     try {
-      response = await fetch(url, { headers });
+      response = await fetch(url, { headers, redirect: 'error' });
     } catch {
       throw new DocxError('SOURCE_FETCH', 'Could not reach the GitLab source API.');
     }
