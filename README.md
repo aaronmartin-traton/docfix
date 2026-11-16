@@ -14,9 +14,6 @@ bun run build
 
 The executable is written to `dist/docxtool.exe`. Bun can also run the CLI directly with `bun src/main.ts`.
 
-The private Windows release has not been published, so `.\setup -Tool docx-tools`
-cannot install the executable yet. Build or run the source with Bun in this
-directory until the release is available.
 
 ## Commands
 
@@ -116,4 +113,4 @@ bun src/main.ts --version
 
 ## Limitations
 
-The current source supports headless patching, tracked redline generation, and a local Microsoft Word bridge (`word status|save|snapshot|publish|apply|fields`). Non-compilable hunk families are reported as skipped and remain visible when the redline is compared with the target. Page rendering, `--word-check`, and the `word` commands require Windows, Windows PowerShell 5.1, and Microsoft Word. The private Windows executable release is not published yet. Word publish has a known concurrent-write race after its final original-file check; avoid use where another writer may modify the target until that issue is fixed. SharePoint checkout/check-in and upload-new-version are not implemented.
+Supported operations include headless patching, tracked redline generation, and a local Microsoft Word bridge (`word status|save|snapshot|publish|apply|fields`). Non-compilable hunk families are reported as skipped and remain visible when the redline is compared with the target. Page rendering, `--word-check`, and the `word` commands require Windows, Windows PowerShell 5.1, and Microsoft Word. Word publish has a known concurrent-write race after its final original-file check; avoid use where another writer may modify the target until that issue is fixed. SharePoint checkout/check-in and upload-new-version are not implemented.
