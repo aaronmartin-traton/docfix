@@ -15,6 +15,7 @@ interface FixtureEntry {
   readonly method?: 0 | 8;
   readonly descriptor?: boolean;
   readonly flags?: number;
+  readonly declaredUncompressedSize?: number;
 }
 
 interface BuiltArchive {
@@ -33,6 +34,7 @@ function buildZip(entries: readonly FixtureEntry[], archiveComment = 'fixture ar
   for (const entry of entries) {
     const name = encoder.encode(entry.name);
     const data = entry.data;
+    const uncompressedSize = entry.declaredUncompressedSize ?? data.length;
     const method = entry.method ?? 8;
     const descriptor = entry.descriptor ?? false;
     const flags = (entry.flags ?? 0) | 0x0800 | (descriptor ? 0x0008 : 0);
@@ -56,7 +58,7 @@ function buildZip(entries: readonly FixtureEntry[], archiveComment = 'fixture ar
     localView.setUint16(12, 0x5d6f, true);
     localView.setUint32(14, descriptor ? 0 : checksum, true);
     localView.setUint32(18, descriptor ? 0 : compressed.length, true);
-    localView.setUint32(22, descriptor ? 0 : data.length, true);
+    localView.setUint32(22, descriptor ? 0 : uncompressedSize, true);
     localView.setUint16(26, name.length, true);
     localView.setUint16(28, localExtra.length, true);
     local.set(name, 30);
@@ -80,7 +82,7 @@ function buildZip(entries: readonly FixtureEntry[], archiveComment = 'fixture ar
     centralView.setUint16(14, 0x5d6f, true);
     centralView.setUint32(16, checksum, true);
     centralView.setUint32(20, compressed.length, true);
-    centralView.setUint32(24, data.length, true);
+    centralView.setUint32(24, uncompressedSize, true);
     centralView.setUint16(28, name.length, true);
     centralView.setUint16(30, centralExtra.length, true);
     centralView.setUint16(32, entryComment.length, true);
@@ -243,6 +245,37 @@ describe('ZIP package', () => {
     const archive = ZipArchive.read(fixture.bytes);
 
     expectDocxError(() => archive.data('stored.bin'), 'CORRUPT_ZIP');
+  });
+
+  test('rejects duplicate ZIP entry names case-insensitively', () => {
+    const archive = buildZip([
+      { name: 'word/document.xml', data: encoder.encode('first') },
+      { name: 'WORD/DOCUMENT.XML', data: encoder.encode('second') },
+    ]);
+
+    expectDocxError(() => ZipArchive.read(archive.bytes), 'CORRUPT_ZIP');
+  });
+
+  test('rejects entries above the uncompressed size limit before inflating', () => {
+    const archive = buildZip([{
+      name: 'bomb.bin',
+      data: encoder.encode('small payload'),
+      declaredUncompressedSize: 128 * 1024 * 1024 + 1,
+    }]);
+
+    expectDocxError(() => ZipArchive.read(archive.bytes), 'UNSUPPORTED_ZIP');
+  });
+
+  test('rejects aggregate ZIP expansion above the archive limit before inflating', () => {
+    const declaredUncompressedSize = 110 * 1024 * 1024;
+
+    const entries = Array.from({ length: 5 }, (_, index) => ({
+      name: `part-${index}.xml`,
+      data: encoder.encode('small payload'),
+      declaredUncompressedSize,
+    }));
+
+    expectDocxError(() => ZipArchive.read(buildZip(entries).bytes), 'UNSUPPORTED_ZIP');
   });
 
   test('LFS pointers and non-ZIP garbage are distinguished', () => {

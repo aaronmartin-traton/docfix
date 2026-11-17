@@ -373,6 +373,21 @@ describe('GitLab merge-request sources', () => {
     expect(errorMessage).not.toContain('secret-not-for-errors');
   });
 
+  test('rejects an API override on a different project host', async () => {
+    const repo = await makeGitRepo();
+    const saved = Bun.env.GITLAB_API_URL;
+
+    try {
+      await runGit(repo, ['remote', 'add', 'origin', 'https://gitlab.example.test/group/project.git']);
+      Bun.env.GITLAB_API_URL = 'https://attacker.invalid/api/v4';
+      await expect(loadMergeRequestDocs('!7', repo, undefined)).rejects.toThrow('must match the configured project host');
+    } finally {
+      if (saved === undefined) delete Bun.env.GITLAB_API_URL;
+      else Bun.env.GITLAB_API_URL = saved;
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
   test('refuses redirects and remote plaintext GitLab APIs', async () => {
     redirect = true;
 

@@ -13,6 +13,8 @@ const LOCAL_FIXED_SIZE = 30;
 const CENTRAL_FIXED_SIZE = 46;
 const UINT16_MAX = 0xffff;
 const UINT32_MAX = 0xffffffff;
+const MAX_UNCOMPRESSED_ENTRY_SIZE = 128 * 1024 * 1024;
+const MAX_UNCOMPRESSED_ARCHIVE_SIZE = 512 * 1024 * 1024;
 const UTF8_FLAG = 1 << 11;
 const DESCRIPTOR_FLAG = 1 << 3;
 const ENCRYPTION_FLAGS = (1 << 0) | (1 << 6) | (1 << 13);
@@ -201,6 +203,10 @@ function makeRecord(bytes: Uint8Array, view: DataView, centralOffset: number, ce
     fail('UNSUPPORTED_ZIP', 'ZIP64 archives are not supported.');
   }
 
+  if (uncompressedSize > MAX_UNCOMPRESSED_ENTRY_SIZE) {
+    fail('UNSUPPORTED_ZIP', 'ZIP entry exceeds the 128 MiB uncompressed size limit.');
+  }
+
   if (diskStart !== 0) fail('UNSUPPORTED_ZIP', 'Multi-disk ZIP archives are not supported.');
 
   if ((flags & ENCRYPTION_FLAGS) !== 0) fail('UNSUPPORTED_ZIP', 'Encrypted ZIP entries are not supported.');
@@ -354,9 +360,22 @@ export class ZipArchive {
     const centralEnd = centralOffset + centralSize;
     const records: ZipRecord[] = [];
     let offset = centralOffset;
+    const names = new Set<string>();
+    let totalUncompressedSize = 0;
 
     for (let index = 0; index < totalEntries; index += 1) {
       const record = makeRecord(bytes, view, offset, centralEnd);
+      const normalizedName = record.entry.name.toLowerCase();
+
+      if (names.has(normalizedName)) fail('CORRUPT_ZIP', 'ZIP contains duplicate entry names.');
+      names.add(normalizedName);
+
+      totalUncompressedSize += record.entry.uncompressedSize;
+
+      if (totalUncompressedSize > MAX_UNCOMPRESSED_ARCHIVE_SIZE) {
+        fail('UNSUPPORTED_ZIP', 'ZIP archive exceeds the 512 MiB uncompressed size limit.');
+      }
+
       records.push(record);
       offset += record.centralRecord.length;
     }

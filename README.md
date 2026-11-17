@@ -65,7 +65,7 @@ bun src/main.ts diff --mr group/project!123 --path req/ --format json
 
 Modified and renamed documents are diffed; added and deleted documents are summarized. `--render` renders both versions and includes page comparisons. `--dpi 72` sets rendering resolution, and `--out DIR` chooses where rendered files and page-diff images are written. Without `--out`, render artifacts go under the system temporary directory. Rendering requires Microsoft Word to be installed (it need not be on `PATH`) and Windows PowerShell.
 
-GitLab API requests require HTTPS without embedded credentials. HTTP is allowed only for loopback test servers. Redirects are rejected so a GitLab token is not forwarded to another endpoint.
+GitLab API requests require HTTPS without embedded credentials, and the API host must match the configured project host. Loopback overrides are allowed for local testing; HTTP is allowed only on loopback. Redirects are rejected so a GitLab token is not forwarded to another endpoint.
 
 Work with a document that is open in Microsoft Word, or with the saved file's identity, fields, and snapshot:
 
@@ -114,3 +114,4 @@ bun src/main.ts --version
 ## Limitations
 
 Supported operations include headless patching, tracked redline generation, and a local Microsoft Word bridge (`word status|save|snapshot|publish|apply|fields`). Non-compilable hunk families are reported as skipped and remain visible when the redline is compared with the target. Page rendering, `--word-check`, and the `word` commands require Windows, Windows PowerShell 5.1, and Microsoft Word. Word publish has a known concurrent-write race after its final original-file check; avoid use where another writer may modify the target until that issue is fixed. SharePoint checkout/check-in and upload-new-version are not implemented.
+DOCX ZIP packages with duplicate part names, an individual uncompressed part over 128 MiB, or aggregate uncompressed content over 512 MiB are rejected.

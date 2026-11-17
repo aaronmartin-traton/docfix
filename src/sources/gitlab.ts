@@ -98,6 +98,10 @@ function hostFromSetting(value: string | undefined): string | undefined {
   }
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname.toLowerCase());
+}
+
 function isDocx(path: string): boolean {
   return path.toLowerCase().endsWith('.docx');
 }
@@ -162,8 +166,12 @@ export async function loadMergeRequestDocs(
   }
 
   if (apiUrl.username || apiUrl.password ||
-      (apiUrl.protocol !== 'https:' && !(apiUrl.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(apiUrl.hostname)))) {
+      (apiUrl.protocol !== 'https:' && !(apiUrl.protocol === 'http:' && isLoopbackHost(apiUrl.hostname)))) {
     throw new DocxError('SOURCE_FETCH', 'GitLab API URL must use HTTPS without embedded credentials (HTTP is allowed only on loopback).');
+  }
+
+  if (!isLoopbackHost(apiUrl.hostname) && apiUrl.host.toLowerCase() !== resolvedHost.toLowerCase()) {
+    throw new DocxError('SOURCE_FETCH', 'GitLab API host must match the configured project host.');
   }
 
   const apiProject = encodeURIComponent(resolvedProject);
