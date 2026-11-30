@@ -399,32 +399,38 @@ function Close-WordApplication {
     $script:app = $null
 }
 
-function Replace-FileAtomically {
+function Replace-FileSafely {
     param(
         [string]$TargetPath,
-        [string]$SourcePath
+        [string]$SourcePath,
+        [string]$ExpectedHash
     )
-    $directory = [IO.Path]::GetDirectoryName($TargetPath)
-    $temporaryPath = Join-Path $directory ('.{0}.{1}.tmp' -f [IO.Path]::GetFileName($TargetPath), [Guid]::NewGuid().ToString('N'))
-    try {
-        [IO.File]::Copy($SourcePath, $temporaryPath, $true)
-        for ($attempt = 1; $attempt -le 5; $attempt++) {
-            try {
-                [IO.File]::Replace($temporaryPath, $TargetPath, [NullString]::Value)
-                return
-            }
-            catch {
-                if ($attempt -lt 5 -and $_.Exception -is [IO.IOException]) {
-                    Start-Sleep -Milliseconds (100 * $attempt)
-                    continue
-                }
-                throw
-            }
-        }
+    if ($ExpectedHash -and $ExpectedHash -notmatch '^[a-fA-F0-9]{64}$') {
+        Throw-WordError 'Invalid expected document hash.'
     }
-    finally {
-        if ([IO.File]::Exists($temporaryPath)) {
-            try { [IO.File]::Delete($temporaryPath) } catch { }
+    if (-not ('DocxPublishFiles' -as [type])) {
+        Add-Type -Path (Join-Path $PSScriptRoot 'PublishFiles.cs') | Out-Null
+    }
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        $files = $null
+        try {
+            $files = [DocxPublishFiles]::new($TargetPath, $SourcePath, $ExpectedHash)
+            $files.Commit()
+            return
+        }
+        catch {
+            $failure = $_.Exception.GetBaseException()
+            if ($failure -is [DocxPublishConflictException]) {
+                Throw-WordError $failure.Message 'WORD_DOC_DIRTY'
+            }
+            if ($attempt -lt 5 -and $failure -is [IO.IOException]) {
+                Start-Sleep -Milliseconds (100 * $attempt)
+                continue
+            }
+            throw
+        }
+        finally {
+            if ($null -ne $files) { $files.Dispose() }
         }
     }
 }
@@ -1050,12 +1056,69 @@ function Assert-OriginalDocument {
     param([string]$Path, [string]$ExpectedHash)
     if ([string]::IsNullOrEmpty($ExpectedHash)) { return }
     if ($ExpectedHash -notmatch '^[a-fA-F0-9]{64}$') { Throw-WordError 'Invalid expected document hash.' }
-    $stream = [IO.File]::OpenRead($Path)
+    # Word may hold a write handle here; the authoritative check is locked after close.
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
     $hash = [Security.Cryptography.SHA256]::Create()
     try { $actual = ([BitConverter]::ToString($hash.ComputeHash($stream))).Replace('-', '') }
     finally { $hash.Dispose(); $stream.Dispose() }
     if ($actual -ine $ExpectedHash) {
         Throw-WordError 'The document changed after verification; refusing to replace it.' 'WORD_DOC_DIRTY'
+    }
+}
+
+function Invoke-PublishOpenDocument {
+    param(
+        $Application,
+        $Document,
+        [string]$DocumentPath,
+        [string]$PatchedPath,
+        [string]$IfOpen,
+        [string]$ExpectedHash
+    )
+    Initialize-WordState
+    $savedWasDirty = $false
+    $dirty = -not [bool](Invoke-WordCall 'document saved' { [bool]$document.Saved })
+    if ($dirty) {
+        if ($ifOpen -eq 'fail') {
+            Throw-WordError 'The document has unsaved changes; refusing to replace it.' 'WORD_DOC_DIRTY'
+        }
+        $savedWasDirty = $true
+        Invoke-WordCall 'document save' { $document.Save(); $true } | Out-Null
+    }
+    Assert-OriginalDocument $documentPath $expectedHash
+    # Save at the close itself: edits arriving after the checks must never be discarded.
+    Invoke-WordCall 'document close' { $document.Close(-1); $true } | Out-Null
+    $document = $null
+    Replace-FileSafely $documentPath $patchedPath $expectedHash
+    $reopened = $false
+    try {
+        Invoke-WordCall 'documents reopen' { $application.Documents.Open($documentPath, $false, $false, $false) } | Out-Null
+        $reopened = $true
+    }
+    catch {
+        # Word can exit when its last document closes; the replaced file is already correct, so
+        # start a fresh instance and leave the document open there for the caller.
+        Add-CleanupFailure ("Could not reopen in the running Word instance: {0}" -f $_.Exception.Message)
+    }
+    if (-not $reopened) {
+        try {
+            $fresh = New-Object -ComObject Word.Application
+            $fresh.Visible = $true
+            $fresh.DisplayAlerts = 0
+            $fresh.Documents.Open($documentPath, $false, $false, $false) | Out-Null
+            $reopened = $true
+            $script:app = $fresh
+            $script:ownedWord = $false
+        }
+        catch {
+            Throw-WordError ("The file was replaced, but Word could not reopen it: {0}" -f $_.Exception.Message) 'WORD_FAILED'
+        }
+    }
+    return [ordered]@{
+        ok            = $true
+        action        = 'saved-closed-replaced-reopened'
+        reopened      = $reopened
+        savedWasDirty = $savedWasDirty
     }
 }
 
@@ -1092,8 +1155,7 @@ function Invoke-PublishCommand {
     }
 
     if ($null -eq $document) {
-        Assert-OriginalDocument $documentPath $expectedHash
-        Replace-FileAtomically $documentPath $patchedPath
+        Replace-FileSafely $documentPath $patchedPath $expectedHash
         return [ordered]@{
             ok            = $true
             action        = 'replaced'
@@ -1101,51 +1163,8 @@ function Invoke-PublishCommand {
             savedWasDirty = $false
         }
     }
+    return Invoke-PublishOpenDocument $application $document $documentPath $patchedPath $ifOpen $expectedHash
 
-    Initialize-WordState
-    $savedWasDirty = $false
-    $dirty = -not [bool](Invoke-WordCall 'document saved' { [bool]$document.Saved })
-    if ($dirty) {
-        if ($ifOpen -eq 'fail') {
-            Throw-WordError 'The document has unsaved changes; refusing to replace it.' 'WORD_DOC_DIRTY'
-        }
-        $savedWasDirty = $true
-        Invoke-WordCall 'document save' { $document.Save(); $true } | Out-Null
-    }
-    Assert-OriginalDocument $documentPath $expectedHash
-    Invoke-WordCall 'document close' { $document.Close(0); $true } | Out-Null
-    $document = $null
-    Replace-FileAtomically $documentPath $patchedPath
-    $reopened = $false
-    try {
-        Invoke-WordCall 'documents reopen' { $application.Documents.Open($documentPath, $false, $false, $false) } | Out-Null
-        $reopened = $true
-    }
-    catch {
-        # Word can exit when its last document closes; the replaced file is already correct, so
-        # start a fresh instance and leave the document open there for the caller.
-        Add-CleanupFailure ("Could not reopen in the running Word instance: {0}" -f $_.Exception.Message)
-    }
-    if (-not $reopened) {
-        try {
-            $fresh = New-Object -ComObject Word.Application
-            $fresh.Visible = $true
-            $fresh.DisplayAlerts = 0
-            $fresh.Documents.Open($documentPath, $false, $false, $false) | Out-Null
-            $reopened = $true
-            $script:app = $fresh
-            $script:ownedWord = $false
-        }
-        catch {
-            Throw-WordError ("The file was replaced, but Word could not reopen it: {0}" -f $_.Exception.Message) 'WORD_FAILED'
-        }
-    }
-    return [ordered]@{
-        ok            = $true
-        action        = 'saved-closed-replaced-reopened'
-        reopened      = $reopened
-        savedWasDirty = $savedWasDirty
-    }
 }
 
 function Invoke-ApplyCommand {

@@ -5,6 +5,7 @@ import { DocxError } from '../errors.ts';
 import { buildPowerShellCommand } from '../render/command.ts';
 import { stopRecordedWordProcess } from '../render/index.ts';
 import bridgeScript from './ps/WordBridge.ps1' with { type: 'text' };
+import publishSource from './ps/PublishFiles.cs' with { type: 'text' };
 import type {
   ComOperation,
   WordAppliedOperation,
@@ -373,6 +374,7 @@ export async function runWordCommand(
 
   try {
     await writeFile(scriptPath, bridgeScript, 'utf8');
+    await writeFile(join(directory, 'PublishFiles.cs'), publishSource, 'utf8');
     await writeFile(paramsPath, JSON.stringify(params), 'utf8');
 
     let outcome: WordProcessOutcome;

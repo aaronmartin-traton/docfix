@@ -80,13 +80,29 @@ bun src/main.ts word fields req/AE576_Brake_Function_Switch_Handler_3120519.docx
 
 `word` commands drive Word through Windows PowerShell 5.1 and only ever touch the document named on the command line. `status` reports whether Word already has the file open, whether its buffer is dirty, its `ReadOnly`/`TrackRevisions` state, and Word's current user name. `save` saves the document buffer only when it is dirty; Word opens and closes the file if it was not already open. `snapshot` writes the live buffer (`Document.WordOpenXML`) to a DOCX without saving; `--strict` fails when the converted package is missing relationship parts that its XML references. `publish` verifies the patched file before replacing anything: with `--ops` it must be exactly that patch of the live document; without, it must parse and introduce no new identity, metadata, label, or custom-XML guard finding.
 
-Publish takes the shortest safe route. When no WINWORD process exists, or the file is not open in Word, the patched bytes are swapped in with one atomic replace (about 2 s) and Word is never started. When the file is open, Word closes it, the bytes are replaced, and it reopens (about 10 s). A dirty buffer is never overwritten silently: `--if-open fail` (default) refuses with `WORD_DOC_DIRTY` (exit 1), and `--if-open close` saves the buffer first, then proceeds only when the saved file is byte-identical to the file the patch was verified against. Any other save means edits made after the patch was planned would be discarded, so the command refuses instead. For a document that is open with unsaved work, run `word snapshot`, plan and patch from that snapshot, then publish.
+All publish paths use the same Windows PowerShell 5.1 file handoff. A closed file
+does not start Word. When the document is open, Word closes it and reopens the
+published file. An initially dirty buffer is refused with `WORD_DOC_DIRTY`
+(exit 1) unless `--if-open close` permits saving it. Word closes with save enabled:
+edits arriving after the initial check are saved, never discarded, even with
+`--if-open fail`. The post-close check then refuses publication if those bytes
+differ from the verified input. Save dirty work and regenerate the patch from
+the saved document before retrying.
 
-Publish stages the verified patched bytes and checks the original file for
-changes before replacement. Those are separate operations, so a concurrent
-writer can still change the target between the final check and the replace.
-Avoid publishing a document another process may modify; this known race blocks
-release readiness ([issue 6](https://gitlab.collaborationlayer-traton.com/U220890/BA-utils/-/work_items/6)).
+Publish stages verified bytes beside the target and preserves its access rules.
+It locks the original against writes and deletion, checks the expected hash
+through that handle, then moves the locked original to a unique recovery name.
+The staged file takes the target name only if that name is still vacant; neither
+move overwrites an existing file. A competing creator's file is preserved. If
+publication fails, the original is restored when possible; otherwise
+`WORD_DOC_DIRTY` reports the original's recovery path without replacing the
+competing file. Replacement retries acquire a fresh lock and recheck the hash.
+
+This is a guarded handoff, **not a single atomic swap**. The filename is briefly
+absent between moves. An interruption can leave `.docxtool-original-*.docx` beside
+the target; preserve that recovery copy and inspect it before restoring anything.
+Publishing requires a regular local file. Read-only files and reparse points
+(including symbolic links and cloud placeholders) are refused.
 
 `apply` runs the ops in Word itself with Track Changes (default) or `--direct`, saves with `Document.Save()`, and then verifies the saved result against the ops; `--keep-open` leaves the document open and `--word-check` opens the saved file again without repair. `fields` refreshes body and header/footer fields with Track Changes temporarily off and restores it. Word's user name is never changed: `--author` on `word apply` requires Word to already use that name.
 
@@ -113,5 +129,5 @@ bun src/main.ts --version
 
 ## Limitations
 
-Supported operations include headless patching, tracked redline generation, and a local Microsoft Word bridge (`word status|save|snapshot|publish|apply|fields`). Non-compilable hunk families are reported as skipped and remain visible when the redline is compared with the target. Page rendering, `--word-check`, and the `word` commands require Windows, Windows PowerShell 5.1, and Microsoft Word. Word publish has a known concurrent-write race after its final original-file check; avoid use where another writer may modify the target until that issue is fixed. SharePoint checkout/check-in and upload-new-version are not implemented.
+Supported operations include headless patching, tracked redline generation, and a local Microsoft Word bridge (`word status|save|snapshot|publish|apply|fields`). Non-compilable hunk families are reported as skipped and remain visible when the redline is compared with the target. Page rendering, `--word-check`, and the `word` commands require Windows, Windows PowerShell 5.1, and Microsoft Word. Publish uses a guarded two-move handoff with a brief filename gap and recovery copies, not crash-atomic replacement. Network/cloud publication and SharePoint checkout/check-in or upload-new-version are not implemented.
 DOCX ZIP packages with duplicate part names, an individual uncompressed part over 128 MiB, or aggregate uncompressed content over 512 MiB are rejected.

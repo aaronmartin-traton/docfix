@@ -1,7 +1,5 @@
-import { spawn } from 'bun';
-import { randomUUID } from 'node:crypto';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { access } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { DocxError } from '../errors.ts';
 import type { GuardFinding } from '../diff/types.ts';
 import type { DocModel } from '../model/types.ts';
@@ -14,25 +12,6 @@ import type { VerifyReport, VerifyViolation, VerifyWarning } from '../verify/ind
 import { runWordCommand } from './bridge.ts';
 import type { WordBridgeOptions } from './bridge.ts';
 import type { WordPublish, WordStatus } from './types.ts';
-
-/**
- * Whether any WINWORD process is running. A document cannot be open in Word without one, so
- * `word publish` uses this to skip an 8–10 s Word start for the common closed-file case.
- */
-export async function isWordProcessRunning(): Promise<boolean> {
-  const child = spawn(['tasklist', '/FI', 'IMAGENAME eq WINWORD.EXE', '/FO', 'CSV', '/NH'], {
-    stdout: 'pipe',
-    stderr: 'ignore',
-  });
-
-  const output = await new Response(child.stdout).text();
-
-  const exitCode = await child.exited;
-
-  if (exitCode !== 0) throw new DocxError('WORD_FAILED', 'Could not determine whether Word is running.');
-
-  return output.includes('"WINWORD.EXE"');
-}
 
 export type PublishPlan = 'replace' | 'save-close-replace-reopen' | { readonly error: 'WORD_DOC_DIRTY' };
 
@@ -54,33 +33,7 @@ export function planPublish(status: WordStatus, ifOpen: 'fail' | 'close' = 'fail
   return 'save-close-replace-reopen';
 }
 
-/** Writes the patched bytes to a temp file beside the target and renames it over the target. */
-export async function replaceFileAtomically(docPath: string, patchedPath: string): Promise<void> {
-  const target = resolve(docPath);
-  const temporary = join(dirname(target), `.docxtool-replace-${randomUUID()}.tmp`);
-  let bytes: Uint8Array;
-
-  try {
-    bytes = await readFile(resolve(patchedPath));
-  } catch {
-    throw new DocxError('SOURCE_NOT_FOUND', `Patched file not found: ${resolve(patchedPath)}.`);
-  }
-
-  try {
-    await writeFile(temporary, bytes);
-    await rename(temporary, target);
-  } catch (error) {
-    await rm(temporary, { force: true });
-    const message = error instanceof Error ? error.message : String(error);
-
-    throw new DocxError('WORD_FAILED', `Could not replace ${target}: ${message}`);
-  }
-}
-
-/**
- * Replaces a closed file directly. An open document is handled by the Word bridge, which closes
- * it, replaces the bytes, and reopens it; a dirty buffer fails unless `ifOpen` is 'close'.
- */
+/** Publishes through the same guarded Windows file handoff whether Word is open or closed. */
 export async function publishDocument(
   docPath: string,
   patchedPath: string,
@@ -89,24 +42,24 @@ export async function publishDocument(
   bridge?: WordBridgeOptions,
   expectedHash?: string,
 ): Promise<PublishOutcome> {
-  if (plan === 'save-close-replace-reopen') {
-    const result = await runWordCommand('publish', {
-      path: resolve(docPath),
-      patchedPath: resolve(patchedPath),
-      ifOpen,
-      expectedHash,
-    }, bridge);
-
-    return { action: result.action, reopened: result.reopened, savedWasDirty: result.savedWasDirty };
+  if (plan !== 'replace' && plan !== 'save-close-replace-reopen') {
+    throw new DocxError(plan.error, 'The document has unsaved changes; refusing to replace it.');
   }
 
-  if (plan === 'replace') {
-    await replaceFileAtomically(docPath, patchedPath);
-
-    return { action: 'replaced', reopened: false, savedWasDirty: false };
+  try {
+    await access(resolve(patchedPath));
+  } catch {
+    throw new DocxError('SOURCE_NOT_FOUND', `Patched file not found: ${resolve(patchedPath)}.`);
   }
 
-  throw new DocxError(plan.error, 'The document has unsaved changes; refusing to replace it.');
+  const result = await runWordCommand('publish', {
+    path: resolve(docPath),
+    patchedPath: resolve(patchedPath),
+    ifOpen,
+    expectedHash,
+  }, bridge);
+
+  return { action: result.action, reopened: result.reopened, savedWasDirty: result.savedWasDirty };
 }
 
 function guardViolation(finding: GuardFinding): VerifyViolation {
@@ -144,4 +97,9 @@ export function verifyPublish(
   }
 
   return { status: violations.length === 0 ? 'PASS' : 'FAIL', violations, warnings };
+}
+
+/** Compatibility wrapper for callers that used the former closed-file replacement helper. */
+export async function replaceFileAtomically(docPath: string, patchedPath: string, expectedHash?: string): Promise<void> {
+  await publishDocument(docPath, patchedPath, 'replace', 'fail', undefined, expectedHash);
 }
