@@ -14,6 +14,9 @@ bun run build
 
 The executable is written to `dist/docxtool.exe`. Bun can also run the CLI directly with `bun src/main.ts`.
 
+For a concise workflow walkthrough and quick command reference, see the [User Guide](docs/USER_GUIDE.md).
+
+
 
 ## Commands
 
@@ -72,6 +75,8 @@ bun src/main.ts word fields req/AE576_Brake_Function_Switch_Handler_3120519.docx
 ```
 
 `word` commands drive Word through Windows PowerShell 5.1 and only ever touch the document named on the command line. `status` reports whether Word already has the file open, whether its buffer is dirty, its `ReadOnly`/`TrackRevisions` state, and Word's current user name. `save` saves the document buffer only when it is dirty; Word opens and closes the file if it was not already open. `snapshot` writes the live buffer (`Document.WordOpenXML`) to a DOCX without saving; `--strict` fails when the converted package is missing relationship parts that its XML references. `publish` verifies the patched file before replacing anything: with `--ops` it must be exactly that patch of the live document; without, it must parse and introduce no new identity, metadata, label, or custom-XML guard finding.
+
+With `word publish --ops`, supply the original `--source` for copy operations and repeat `--direct` if the patch was built with it. Publish checks the replayed package contents. Build the patch with the same version of `docxtool` and do not edit or resave it in Word before publishing.
 
 All publish paths use the same Windows PowerShell 5.1 file handoff. A closed file
 does not start Word. When the document is open, Word closes it and reopens the
