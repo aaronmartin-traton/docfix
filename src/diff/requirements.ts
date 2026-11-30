@@ -35,6 +35,43 @@ function draft(op: HunkDraft['op'], id: string, oldRequirement: Requirement | un
   };
 }
 
+function twNumber(token: string): number {
+  return Number(token.slice(2));
+}
+
+/**
+ * The TW the document is currently being edited in: the newest token that at least two requirements
+ * carry. One requirement alone is no evidence, so it never counts as current.
+ */
+function currentTwToken(requirements: readonly Requirement[]): string | undefined {
+  const counts = new Map<string, number>();
+
+  for (const requirement of requirements) {
+    if (requirement.lastModified === undefined) continue;
+    const token = requirement.lastModified.toUpperCase();
+
+    counts.set(token, (counts.get(token) ?? 0) + 1);
+  }
+
+  let newest: string | undefined;
+
+  for (const [token, count] of counts) {
+    if (count >= 2 && (newest === undefined || twNumber(token) > twNumber(newest))) newest = token;
+  }
+
+  return newest;
+}
+
+/** A changed requirement is fine when its token moved, or already names the TW the document is on. */
+function tokenAdvanced(oldRequirement: Requirement, newRequirement: Requirement, currentTw: string | undefined): boolean {
+  const oldToken = oldRequirement.lastModified?.toUpperCase();
+  const newToken = newRequirement.lastModified?.toUpperCase();
+
+  if (oldToken === undefined || newToken === undefined) return false;
+
+  return oldToken !== newToken || newToken === currentTw;
+}
+
 export function diffRequirements(oldModel: DocModel, newModel: DocModel, profile: Profile, view: View): HunkDraft[] {
   const oldRequirements = profile.requirements(oldModel, view);
   const newRequirements = profile.requirements(newModel, view);
@@ -45,6 +82,7 @@ export function diffRequirements(oldModel: DocModel, newModel: DocModel, profile
 
   for (const requirement of oldRequirements) oldIds.add(requirement.id);
 
+  const currentTw = currentTwToken(newRequirements);
   const hunks: HunkDraft[] = [];
 
   for (const oldRequirement of oldRequirements) {
@@ -61,7 +99,7 @@ export function diffRequirements(oldModel: DocModel, newModel: DocModel, profile
     if (sameText(profile, oldText, newText)) continue;
     const notes: string[] = [];
 
-    if (oldRequirement.lastModified === undefined || newRequirement.lastModified === undefined || oldRequirement.lastModified === newRequirement.lastModified) notes.push('lastModified TW token did not advance or is missing');
+    if (!tokenAdvanced(oldRequirement, newRequirement, currentTw)) notes.push('lastModified TW token did not advance or is missing');
     hunks.push(draft('changed', oldRequirement.id, oldRequirement, newRequirement, view, notes));
   }
 

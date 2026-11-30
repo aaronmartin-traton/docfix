@@ -402,6 +402,9 @@ function hunkIsWithinAppliedRegion(
       for (const location of hunkLocations) {
         if (locatorWithin(touched, location)) return true;
 
+        // A one-paragraph cell is reported as a cell hunk; editing its paragraph changes that cell.
+        if (hunk.kind === 'cell' && hunk.op === 'changed' && locatorWithin(location, touched)) return true;
+
         const insertsBlocks = operation.op.op === 'copyBlocks' || operation.op.op === 'insertParagraphs';
 
         if (hunk.op === 'added' && (locatorAdjacentToAnchor(touched, location)

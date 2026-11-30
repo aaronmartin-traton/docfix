@@ -1,6 +1,7 @@
 import type { DocModel } from '../model/types.ts';
 import type { Profile } from '../profiles/types.ts';
 import type { GuardFinding } from '../diff/types.ts';
+import { canonicalXml } from '../xml/canonical.ts';
 
 function identityFindings(a: DocModel, b: DocModel, profile: Profile): GuardFinding[] {
   const identityA = profile.identity(a);
@@ -87,7 +88,33 @@ function changedPropertyFindings(a: DocModel, b: DocModel, prefix: string, code:
   return result;
 }
 
+function customXmlContents(model: DocModel): Map<string, number> {
+  const counts = new Map<string, number>();
+
+  for (const part of model.metadata.customXmlParts) {
+    const key = canonicalXml(model.pkg.bytes(part)) ?? `sha256:${model.pkg.sha256(part)}`;
+
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  return counts;
+}
+
+/** Word renumbers customXml/itemN.xml on save, so identical item content under other names is no change. */
+function sameCustomXmlContents(a: DocModel, b: DocModel): boolean {
+  const oldCounts = customXmlContents(a);
+  const newCounts = customXmlContents(b);
+
+  if (oldCounts.size !== newCounts.size) return false;
+
+  for (const [key, count] of oldCounts) if (newCounts.get(key) !== count) return false;
+
+  return true;
+}
+
 function customXmlFindings(a: DocModel, b: DocModel): GuardFinding[] {
+  if (sameCustomXmlContents(a, b)) return [];
+
   const oldParts = new Map(a.metadata.customXmlParts.map((part) => [part.toLowerCase(), part]));
   const newParts = new Map(b.metadata.customXmlParts.map((part) => [part.toLowerCase(), part]));
   const names = [...new Set([...oldParts.keys(), ...newParts.keys()])].sort((left, right) => left.localeCompare(right));

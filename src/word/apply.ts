@@ -6,6 +6,7 @@ import type { AppliedOp } from '../patch/types.ts';
 import type { Op } from '../plan/types.ts';
 import type { Profile } from '../profiles/types.ts';
 import { verifyPatch } from '../verify/index.ts';
+import { canonicalXml } from '../xml/canonical.ts';
 import type { VerifyReport, VerifyViolation, VerifyWarning } from '../verify/index.ts';
 import { commentComIndex, resolveComHints } from './locators.ts';
 import type { ComOperation } from './types.ts';
@@ -290,6 +291,17 @@ function isPunctuationOnlyChange(oldText: string | undefined, newText: string | 
   return normalizePunctuation(oldText) === normalizePunctuation(newText);
 }
 
+/** Whether both packages hold the same XML in this member, ignoring serialization and rsid bookkeeping. */
+function sameXmlContent(input: DocModel, output: DocModel, member: string): boolean {
+  try {
+    const before = canonicalXml(input.pkg.bytes(member));
+
+    return before !== undefined && before === canonicalXml(output.pkg.bytes(member));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Package members Word rewrites on every save, whatever the content: the content-type map, every
  * relationship part (Word reorders and re-IDs them), and the core/app property parts.
@@ -299,6 +311,7 @@ const WORD_SERIALIZED_PARTS: readonly string[] = [
   'word/settings.xml',
   'word/webSettings.xml',
   'word/fontTable.xml',
+  'word/people.xml',
 ];
 
 export function isWordSerializedMember(message: string): boolean {
@@ -390,7 +403,12 @@ export function verifyWordApply(
     if (violation.check === 'untouched-parts') {
       const member = /ZIP member (\S+) changed/u.exec(violation.message)?.[1] ?? violation.message;
 
-      (isWordSerializedMember(violation.message) ? routineMembers : otherMembers).add(member);
+      // customXml items are renumbered on save; the guard reports any real content change.
+      const routine = isWordSerializedMember(violation.message)
+        || member.startsWith('customXml/')
+        || sameXmlContent(input, output, member);
+
+      (routine ? routineMembers : otherMembers).add(member);
       continue;
     }
 
@@ -411,15 +429,15 @@ export function verifyWordApply(
     const more = names.length > SHOWN_MEMBERS ? ` and ${names.length - SHOWN_MEMBERS} more` : '';
     const detail = names.length === 0 ? '' : ` (${names.slice(0, SHOWN_MEMBERS).join(', ')}${more})`;
 
-    warnings.push(warning('word-save', `Word rewrote ${names.length > 0 ? names.length : rewrittenParts} package parts on save${detail}; this is routine and their content is unchanged.`, undefined));
+    warnings.push(warning('word-save', `Word rewrote ${names.length > 0 ? names.length : rewrittenParts} package parts on save${detail}; serialization only, no content change.`, undefined));
   }
 
   if (otherMembers.size > 0) {
-    warnings.push(warning('word-save', `Word also rewrote package members the ops did not touch: ${[...otherMembers].join(', ')}. Check they are unchanged in content.`, undefined));
+    warnings.push(warning('word-save', `Word changed the content of package members the ops did not touch: ${[...otherMembers].join(', ')}. Review them before keeping the save.`, undefined));
   }
 
   if (customXmlItems > 0) {
-    warnings.push(warning('word-save', `Word re-serialized ${customXmlItems} custom XML item${customXmlItems === 1 ? '' : 's'}.`, undefined));
+    warnings.push(warning('word-save', `Custom XML content differs after Word's save (${customXmlItems} finding${customXmlItems === 1 ? '' : 's'}); Word does not normally change it.`, undefined));
   }
 
   for (const [kind, notes] of serializedKinds) {
