@@ -190,17 +190,48 @@ function requirementScopes(model: DocModel, profile: Profile): Map<string, Requi
   return result;
 }
 
+interface RowScope {
+  readonly table: string;
+  readonly firstRow: number;
+  readonly lastRow: number;
+}
+
+function rowScope(startLoc: string, endLoc: string): RowScope | undefined {
+  const pattern = /^(.*?t\d+):r(\d+):c\d+/u;
+  const first = pattern.exec(stripBodyPrefix(startLoc));
+  const last = pattern.exec(stripBodyPrefix(endLoc));
+
+  if (first === null || last === null || first[1] !== last[1]) return undefined;
+
+  return { table: first[1] ?? '', firstRow: Number(first[2]), lastRow: Number(last[2]) };
+}
+
+function locatorWithinRowScope(scope: RowScope, candidate: string): boolean {
+  const normalized = stripBodyPrefix(candidate);
+  const prefix = `${scope.table}:r`;
+
+  if (!normalized.startsWith(prefix)) return false;
+
+  const row = /^(\d+)/u.exec(normalized.slice(prefix.length));
+
+  return row !== null && Number(row[1]) >= scope.firstRow && Number(row[1]) <= scope.lastRow;
+}
+
 function locatorWithinRequirement(scopes: readonly RequirementScope[] | undefined, candidate: string): boolean {
   if (scopes === undefined) return false;
   const candidateRange = paragraphRange(candidate);
 
-  if (candidateRange === undefined) return false;
-
   for (const scope of scopes) {
+    const rows = rowScope(scope.startLoc, scope.endLoc);
+
+    if (rows !== undefined && locatorWithinRowScope(rows, candidate)) return true;
+
     const first = paragraphRange(scope.startLoc);
     const last = paragraphRange(scope.endLoc);
 
-    if (first === undefined || last === undefined || first.prefix !== last.prefix || first.prefix !== candidateRange.prefix) continue;
+    if (candidateRange === undefined || first === undefined || last === undefined) continue;
+
+    if (first.prefix !== last.prefix || first.prefix !== candidateRange.prefix) continue;
 
     if (candidateRange.first >= first.first && candidateRange.last <= last.last) return true;
   }
@@ -384,11 +415,16 @@ function hunkIsWithinAppliedRegion(
   outputLocations: readonly BlockLocation[],
   alignment: BlockLocationAlignment,
   requirements: ReadonlyMap<string, readonly RequirementScope[]>,
+  importedParts: ReadonlySet<string>,
 ): boolean {
   const hunkLocations = [hunk.oldLoc, hunk.newLoc].filter((location): location is string => location !== undefined);
 
   for (const operation of applied) {
     if ((hunk.kind === 'comment' || hunk.kind === 'part') && commentOperationTouches(input, hunk, operation)) return true;
+
+    const copiesContent = operation.op.op === 'copyBlocks' || operation.op.op === 'copyRow';
+
+    if (hunk.kind === 'part' && copiesContent && hunkLocations.some((location) => importedParts.has(location))) return true;
 
     for (const touched of operation.touched) {
 
@@ -601,7 +637,7 @@ export function verifyPatch(
       });
     }
 
-    if (!hunkIsWithinAppliedRegion(hunk, applied, input, inputLocations, outputLocations, alignment, requirements)) {
+    if (!hunkIsWithinAppliedRegion(hunk, applied, input, inputLocations, outputLocations, alignment, requirements, new Set(changedParts ?? []))) {
       violations.push({
         check: 'planned-scope',
         message: `Accepted-view change is outside every applied operation's touched region (${hunk.kind}: ${hunk.notes.join('; ')}).`,

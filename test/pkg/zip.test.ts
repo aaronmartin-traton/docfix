@@ -308,4 +308,21 @@ describe('ZIP package', () => {
     view.setUint16(eocdOffset + 4, 1, true);
     expectDocxError(() => ZipArchive.read(multiDisk), 'UNSUPPORTED_ZIP');
   });
+
+  test('writing never mutates the caller\'s input bytes, including Node Buffers', () => {
+    const fixture = buildZip([
+      { name: 'changed.xml', data: encoder.encode('<a/>'), descriptor: true },
+      { name: 'kept.xml', data: encoder.encode('<b/>') },
+    ]);
+
+    const input = Buffer.from(fixture.bytes);
+    const before = Buffer.from(input);
+    const archive = ZipArchive.read(input);
+
+    const output = writeZip(archive, new Map([['changed.xml', encoder.encode('<changed/>')], ['added.xml', encoder.encode('<c/>')]]));
+
+    expect(Buffer.compare(input, before)).toBe(0);
+    expect(ZipArchive.read(output).data('changed.xml')).toEqual(encoder.encode('<changed/>'));
+    expect(ZipArchive.read(output).data('kept.xml')).toEqual(encoder.encode('<b/>'));
+  });
 });
