@@ -110,6 +110,24 @@ describe('patch verifier', () => {
     expect(report.violations.some((violation) => violation.check === 'guard' && violation.message.includes('CUSTOMXML_CHANGED'))).toBe(true);
   });
 
+  test('fails verification when AE identity properties are removed', () => {
+    const base = model(new Map([['word/document.xml', document(paragraph('Same.'))]]));
+
+    const input: DocModel = {
+      ...base,
+      metadata: { ...base.metadata, custom: new Map([['objectId', '123'], ['cdmObjectId', '456']]) },
+    };
+
+    const output: DocModel = { ...base, metadata: { ...base.metadata, custom: new Map() } };
+    const report = verifyPatch(input, output, [], false, getProfile('ae'));
+
+    expect(report.status).toBe('FAIL');
+    expect(report.violations.filter((violation) => violation.check === 'guard').map((violation) => violation.message)).toEqual([
+      'IDENTITY_MISMATCH: Document identity cdmObjectId is missing from B: A=456.',
+      'IDENTITY_MISMATCH: Document identity objectId is missing from B: A=123.',
+    ]);
+  });
+
   test('fails when an unmodeled XML package part does not parse', () => {
     const input = model(new Map([
       ['word/document.xml', document(paragraph('Same.'))],

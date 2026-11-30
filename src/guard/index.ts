@@ -5,19 +5,21 @@ import type { GuardFinding } from '../diff/types.ts';
 function identityFindings(a: DocModel, b: DocModel, profile: Profile): GuardFinding[] {
   const identityA = profile.identity(a);
   const identityB = profile.identity(b);
-  const keys = [...identityA.keys()].filter((key) => identityB.has(key)).sort((left, right) => left.localeCompare(right));
+  const keys = [...identityA.keys()].sort((left, right) => left.localeCompare(right));
   const result: GuardFinding[] = [];
 
   for (const key of keys) {
     const oldValue = identityA.get(key);
     const newValue = identityB.get(key);
 
-    if (oldValue === undefined || newValue === undefined || oldValue === newValue) continue;
+    if (oldValue === undefined || oldValue === newValue) continue;
 
     result.push({
       code: 'IDENTITY_MISMATCH',
       severity: 'error',
-      message: `Document identity ${key} differs: A=${oldValue}; B=${newValue}.`,
+      message: newValue === undefined
+        ? `Document identity ${key} is missing from B: A=${oldValue}.`
+        : `Document identity ${key} differs: A=${oldValue}; B=${newValue}.`,
     });
   }
 
