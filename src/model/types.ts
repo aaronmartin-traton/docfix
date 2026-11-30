@@ -10,6 +10,8 @@ export interface RevisionMark {
   readonly id: string;
   readonly author: string;
   readonly date: string | undefined;
+  /** The revision wrapping this one, e.g. the `w:ins` around another author's `w:del`. */
+  readonly within?: RevisionMark | undefined;
 }
 
 /** Smallest source-mapped text unit: one w:t/w:delText/w:tab/w:br/w:sym... node. */

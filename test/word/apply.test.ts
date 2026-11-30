@@ -84,21 +84,36 @@ function rewrite(bytes: Uint8Array, overrides: ReadonlyMap<string, string>): Uin
 const BODY = `${paragraph('Alpha')}${table([['Left', 'Right'], ['Left 2', 'Right 2']])}${paragraph('Bravo')}`;
 
 describe('Word COM apply mapping', () => {
-  test('resolves paragraph hints against document order, including table paragraphs', () => {
+  test('resolves paragraph hints against document order, counting table paragraphs and end-of-row marks', () => {
     const target = model(BODY);
 
     const plan = planComApply(target, [
       { op: 'replaceText', loc: 'p0', text: 'Alpha 2' },
       { op: 'replaceText', loc: 'p1', text: 'Bravo 2' },
+      { op: 'replaceText', loc: 't0:r1:c1:p0', text: 'Cell paragraph 2' },
       { op: 'setCell', loc: 't0:r1:c0', text: 'Cell 2' },
     ], true);
 
+    // Word's Document.Paragraphs lists Alpha, row 0 cells and its end-of-row mark, row 1 cells and
+    // its end-of-row mark, then Bravo: 0, 1-2, 3, 4-5, 6, 7.
     expect(plan.operations).toEqual([
       { op: 'replaceText', loc: 'p0', text: 'Alpha 2', paragraphIndex: 0 },
-      { op: 'replaceText', loc: 'p1', text: 'Bravo 2', paragraphIndex: 5 },
+      { op: 'replaceText', loc: 'p1', text: 'Bravo 2', paragraphIndex: 7 },
+      { op: 'replaceText', loc: 't0:r1:c1:p0', text: 'Cell paragraph 2', paragraphIndex: 5 },
       { op: 'setCell', loc: 't0:r1:c0', text: 'Cell 2', tableIndex: 0, rowIndex: 1, cellIndex: 0 },
     ]);
-    expect(plan.applied.map((applied) => applied.touched)).toEqual([['p0'], ['p1'], ['t0:r1:c0']]);
+    expect(plan.applied.map((applied) => applied.touched)).toEqual([['p0'], ['p1'], ['t0:r1:c1:p0'], ['t0:r1:c0']]);
+  });
+
+  test('counts the end-of-row marks of nested tables', () => {
+    const nested = `<w:tbl><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc>${paragraph('In')}</w:tc></w:tr></w:tbl>`;
+    const outer = `<w:tbl><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc>${nested}${paragraph('Out')}</w:tc></w:tr></w:tbl>`;
+    const target = model(`${outer}${paragraph('After')}`);
+
+    const plan = planComApply(target, [{ op: 'replaceText', loc: 'p0', text: 'After 2' }], true);
+
+    // In (0), nested end-of-row (1), Out (2), outer end-of-row (3), After (4).
+    expect(plan.operations).toEqual([{ op: 'replaceText', loc: 'p0', text: 'After 2', paragraphIndex: 4 }]);
   });
 
   test('maps row, cell, paragraph insertion, and find-based text operations', () => {
@@ -116,7 +131,7 @@ describe('Word COM apply mapping', () => {
       { op: 'insertRow', table: 't0', after: 't0:r0', cells: ['A', 'B'], tableIndex: 0, afterRowIndex: 0 },
       { op: 'deleteRow', loc: 't0:r1', tableIndex: 0, rowIndex: 1 },
       { op: 'insertParagraphs', after: 'p0', paragraphs: ['Inserted'], afterParagraphIndex: 0 },
-      { op: 'replaceText', loc: 'p1', find: 'Bravo', occurrence: 1, text: 'Bravo 2', paragraphIndex: 5 },
+      { op: 'replaceText', loc: 'p1', find: 'Bravo', occurrence: 1, text: 'Bravo 2', paragraphIndex: 7 },
       { op: 'replaceText', loc: 't0:r0:c1', text: 'Right 2', tableIndex: 0, rowIndex: 0, cellIndex: 1 },
     ]);
   });

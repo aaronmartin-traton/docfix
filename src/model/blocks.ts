@@ -30,7 +30,8 @@ function pText(atoms: readonly import('./types.ts').Atom[], view: View): string 
 
     if (view === 'accepted' && (atom.revision?.kind === 'del' || atom.revision?.kind === 'moveFrom')) continue;
 
-    if (view === 'original' && (atom.revision?.kind === 'ins' || atom.revision?.kind === 'moveTo')) continue;
+    // Text deleted inside another author's insertion (`w:ins` > `w:del`) never existed in the original.
+    if (view === 'original' && (atom.revision?.kind === 'ins' || atom.revision?.kind === 'moveTo' || atom.revision?.within?.kind === 'ins' || atom.revision?.within?.kind === 'moveTo')) continue;
     result += atom.text;
   }
 

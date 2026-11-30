@@ -39,6 +39,19 @@ describe('DOCX model', () => {
     expect(result.revisions).toMatchObject({ ins: 1, del: 1, moveFrom: 1, moveTo: 1 });
   });
 
+  test('text deleted inside another author\'s insertion is in neither view', () => {
+    const result = model(new Map([
+      ['word/document.xml', document('<w:p><w:r><w:t>A</w:t></w:r><w:ins w:id="1" w:author="Ada"><w:del w:id="2" w:author="Bob"><w:r><w:delText>X</w:delText></w:r></w:del></w:ins></w:p>')],
+    ]));
+
+    const paragraph = result.block('p0');
+
+    if (paragraph?.kind !== 'p') throw new Error('Expected a paragraph block');
+
+    expect(paragraph.text('original')).toBe('A');
+    expect(paragraph.text('accepted')).toBe('A');
+  });
+
   test('locates tables, nested tables, merged cells, row revisions, and linked stories', () => {
     const rels = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="h1" Type="${R}/header" Target="header1.xml"/><Relationship Id="f1" Type="${R}/footer" Target="footer1.xml"/><Relationship Id="fn" Type="${R}/footnotes" Target="footnotes.xml"/></Relationships>`;
     const body = '<w:p><w:r><w:t>before</w:t></w:r></w:p><w:tbl><w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr><w:ins w:id="10" w:author="Ada"/></w:trPr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>outer</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>inner</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:tc><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t>next</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:footerReference w:type="first" r:id="f1"/><w:pgSz w:w="12240" w:h="15840" w:orient="portrait"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440" w:header="720" w:footer="720"/></w:sectPr>';
