@@ -1,5 +1,6 @@
 import { DocxError } from '../errors.ts';
 import { diffModels } from '../diff/index.ts';
+import { stripBodyPrefix } from '../diff/scope.ts';
 import type { Hunk, HunkKind } from '../diff/types.ts';
 import type { Comment, DocModel } from '../model/types.ts';
 import type { AppliedOp } from '../patch/types.ts';
@@ -118,6 +119,10 @@ function compileOperation(model: DocModel, op: Op, tracked: boolean): Compilatio
 
       if (!resolved.supported) return resolved;
 
+      if (resolved.hint.paragraphIndex === undefined && resolved.hint.cellIndex === undefined) {
+        return unsupported('replaceText requires a paragraph or cell locator');
+      }
+
       return compiled(
         { op: 'replaceText', loc: op.loc, text: op.text, ...matchFields(op.find, op.occurrence), ...resolved.hint },
         [op.loc],
@@ -140,7 +145,7 @@ function compileOperation(model: DocModel, op: Op, tracked: boolean): Compilatio
 
       if (!table.supported) return table;
 
-      if (table.hint.tableIndex === undefined) return unsupported(`${op.table} is not a table locator`);
+      if (table.hint.tableIndex === undefined || table.hint.rowIndex !== undefined) return unsupported(`${op.table} is not a table locator`);
 
       if (anchorLoc === undefined) return unsupported('insertRow requires after or before');
 
@@ -148,7 +153,9 @@ function compileOperation(model: DocModel, op: Op, tracked: boolean): Compilatio
 
       if (!anchor.supported) return anchor;
 
-      if (anchor.hint.rowIndex === undefined) return unsupported(`${anchorLoc} is not a row locator`);
+      if (anchor.hint.rowIndex === undefined || anchor.hint.cellIndex !== undefined || anchor.hint.tableIndex !== table.hint.tableIndex) {
+        return unsupported(`${anchorLoc} is not a row of ${op.table}`);
+      }
 
       const hints = op.after === undefined
         ? { tableIndex: table.hint.tableIndex, beforeRowIndex: anchor.hint.rowIndex }
@@ -165,7 +172,7 @@ function compileOperation(model: DocModel, op: Op, tracked: boolean): Compilatio
 
       if (!resolved.supported) return resolved;
 
-      if (resolved.hint.tableIndex === undefined || resolved.hint.rowIndex === undefined) {
+      if (resolved.hint.tableIndex === undefined || resolved.hint.rowIndex === undefined || resolved.hint.cellIndex !== undefined) {
         return unsupported('deleteRow requires a row locator');
       }
 
@@ -196,6 +203,10 @@ function compileOperation(model: DocModel, op: Op, tracked: boolean): Compilatio
       const resolved = resolveComHints(model, op.loc);
 
       if (!resolved.supported) return resolved;
+
+      if (resolved.hint.paragraphIndex === undefined && resolved.hint.cellIndex === undefined) {
+        return unsupported('addComment requires a paragraph or cell locator');
+      }
 
       return compiled(
         { op: 'addComment', loc: op.loc, text: op.text, ...matchFields(op.find, op.occurrence), ...resolved.hint },
@@ -243,12 +254,58 @@ export function planComApply(model: DocModel, ops: readonly Op[], tracked: boole
   const operations: ComOperation[] = [];
   const applied: AppliedOp[] = [];
   const rejected: string[] = [];
+  const removedRows = new Set<string>();
+  const replacedCells = new Set<string>();
+  const deletedComments = new Set<string>();
 
   for (let index = 0; index < ops.length; index += 1) {
     const op = ops[index];
 
     if (op === undefined) continue;
-    const compilation = compileOperation(model, op, tracked);
+    let compilation = compileOperation(model, op, tracked);
+
+    if (compilation.supported) {
+      const { operation, touched } = compilation.compiled;
+
+      for (const locator of touched) {
+        const loc = stripBodyPrefix(locator);
+        let invalidated = removedRows.has(loc);
+
+        for (let end = loc.lastIndexOf(':'); !invalidated && end > 0; end = loc.lastIndexOf(':', end - 1)) {
+          const ancestor = loc.slice(0, end);
+
+          invalidated = removedRows.has(ancestor) || replacedCells.has(ancestor);
+        }
+
+        if (invalidated) {
+          compilation = unsupported(`original target ${locator} is removed or replaced by an earlier operation`);
+          break;
+        }
+      }
+
+      if ('comment' in operation && deletedComments.size > 0) {
+        let id: string | undefined = operation.comment;
+
+        for (let depth = 0; id !== undefined && depth < model.comments.length; depth += 1) {
+          if (deletedComments.has(id)) {
+            compilation = unsupported(`comment ${operation.comment} is removed by an earlier operation`);
+            break;
+          }
+
+          const current: string = id;
+
+          id = model.comments.find((comment) => comment.id === current)?.parentId;
+        }
+      }
+
+      if (compilation.supported) {
+        if (operation.op === 'deleteRow') removedRows.add(stripBodyPrefix(operation.loc));
+        else if (operation.op === 'deleteComment') deletedComments.add(operation.comment);
+        else if (operation.op === 'setCell' || (operation.op === 'replaceText' && operation.cellIndex !== undefined && !operation.find)) {
+          replacedCells.add(stripBodyPrefix(operation.loc));
+        }
+      }
+    }
 
     if (!compilation.supported) {
       rejected.push(`#${index} ${op.id === undefined ? op.op : `${op.op} (${op.id})`}: ${compilation.reason}`);

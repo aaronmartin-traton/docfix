@@ -197,6 +197,31 @@ describe('Word COM apply mapping', () => {
     expect(() => planComApply(target, ops, true)).toThrow('per-op "tracked"');
     expect(() => planComApply(target, ops, true)).toThrow('insertRow requires after or before');
   });
+
+  test('refuses original targets removed by an earlier row, cell, or comment edit', () => {
+    const target = model(`${commentedParagraph('Alpha', '0')}${table([['Left', 'Right'], ['Last', 'Row']])}`, ['0']);
+
+    expect(() => planComApply(target, [
+      { op: 'deleteRow', loc: 'body:t0:r0' },
+      { op: 'replaceText', loc: 't0:r0:c0:p0', text: 'Not another row' },
+    ], false)).toThrow('original target t0:r0:c0:p0 is removed');
+    expect(() => planComApply(target, [
+      { op: 'setCell', loc: 't0:r0:c0', text: 'Replacement' },
+      { op: 'insertParagraphs', before: 't0:r0:c0:p0', paragraphs: ['No original anchor'] },
+    ], false)).toThrow('original target t0:r0:c0:p0 is removed');
+    expect(() => planComApply(target, [
+      { op: 'deleteComment', comment: '0' },
+      { op: 'resolveComment', comment: '0' },
+    ], false)).toThrow('comment 0 is removed');
+  });
+
+  test('never binds a row insertion to the same offset in a different table', () => {
+    const target = model(`${table([['A', 'B']])}${paragraph('Between')}${table([['C', 'D']])}`);
+
+    expect(() => planComApply(target, [
+      { op: 'insertRow', table: 't0', after: 't1:r0', cells: ['Wrong target'] },
+    ], false)).toThrow('t1:r0 is not a row of t0');
+  });
 });
 
 describe('Word post-apply verification', () => {
