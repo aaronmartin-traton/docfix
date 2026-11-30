@@ -304,6 +304,7 @@ describe('Word post-apply verification', () => {
     expect(serializationReport.violations).toEqual([]);
     expect(serializationReport.warnings.some((w) => w.check === 'word-save' && w.message.includes('[Content_Types].xml'))).toBe(true);
     expect(serializationReport.warnings.some((w) => w.check === 'word-save' && w.message.includes('word/_rels/document.xml.rels'))).toBe(true);
+    expect(serializationReport.warnings.filter((w) => w.check === 'word-save')).toHaveLength(1);
 
     const contentReport = verifyWordApply(input, loadModel(DocxPackage.open(rewrite(actual.bytes, new Map([
       ['[Content_Types].xml', contentTypes],

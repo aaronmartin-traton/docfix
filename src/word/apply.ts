@@ -40,6 +40,9 @@ type Compilation =
  */
 const WORD_SERIALIZATION_KINDS: ReadonlySet<HunkKind> = new Set<HunkKind>(['metadata', 'part', 'revision', 'section']);
 
+/** Routine package member names listed in the grouped rewrite warning before it says "and N more". */
+const SHOWN_MEMBERS = 4;
+
 /**
  * Whether Word's own save can legitimately produce this hunk kind in the original view: package
  * parts, core properties, existing revision markup, comment threads (comments are not revisions),
@@ -306,9 +309,9 @@ export function isWordSerializedMember(message: string): boolean {
 }
 
 /**
- * Post-apply verification for a document Word saved. Word rewrites package parts, core
- * properties, and existing revision markup on save, so those are reported as warnings; content
- * changes outside every applied op stay violations.
+ * Post-apply verification for a document Word serialized. Word rewrites package parts, core
+ * properties, and existing revision markup whenever it serializes, so those are reported as
+ * grouped `word-save` warnings; content changes outside every applied op stay violations.
  */
 export function verifyWordApply(
   input: DocModel,
@@ -340,10 +343,20 @@ export function verifyWordApply(
 
   const violations: VerifyViolation[] = [];
   const warnings: VerifyWarning[] = [...report.warnings];
+  const routineMembers = new Set<string>();
+  const otherMembers = new Set<string>();
+  let rewrittenParts = 0;
+  let customXmlItems = 0;
+  let normalizedRevisionHunks = 0;
 
   for (const violation of report.violations) {
     if (violation.check === 'planned-scope' && violation.hunk !== undefined && serializationHunks.has(violation.hunk)) {
-      warnings.push(warning('word-save', `Word re-serialized this hunk when saving: ${violation.message}`, violation.hunk));
+      if (acceptedHunks.get(violation.hunk)?.kind === 'part') {
+        rewrittenParts += 1;
+        continue;
+      }
+
+      warnings.push(warning('word-save', `Word re-serialized this hunk: ${violation.message}`, violation.hunk));
       continue;
     }
 
@@ -351,22 +364,22 @@ export function verifyWordApply(
       const hunk = acceptedHunks.get(violation.hunk);
 
       if (hunk !== undefined && isPunctuationOnlyChange(hunk.oldText, hunk.newText)) {
-        warnings.push(warning('word-save', `Word normalized punctuation when saving: ${violation.message}`, violation.hunk));
+        warnings.push(warning('word-save', `Word normalized punctuation: ${violation.message}`, violation.hunk));
         continue;
       }
     }
 
     if (violation.check === 'guard' && violation.message.startsWith('CUSTOMXML_CHANGED')) {
-      warnings.push(warning('word-save', `Word re-serialized custom XML when saving: ${violation.message}`, violation.hunk));
+      customXmlItems += 1;
       continue;
     }
 
-    // Word rewrites every part it can re-serialize when it saves, so byte-identity of untouched
-    // package members cannot hold for a Word save. Content checks above stay strict.
+    // Word rewrites every part it can re-serialize, so byte-identity of untouched package members
+    // cannot hold. Content checks above stay strict.
     if (violation.check === 'untouched-parts') {
-      const kind = isWordSerializedMember(violation.message) ? 'always rewrites' : 'also rewrote';
+      const member = /ZIP member (\S+) changed/u.exec(violation.message)?.[1] ?? violation.message;
 
-      warnings.push(warning('word-save', `Word ${kind} this package member when saving: ${violation.message}`, violation.hunk));
+      (isWordSerializedMember(violation.message) ? routineMembers : otherMembers).add(member);
       continue;
     }
 
@@ -374,12 +387,32 @@ export function verifyWordApply(
       const kind = violation.hunk === undefined ? undefined : originalViewKinds.get(violation.hunk);
 
       if (kind !== undefined && isWordSaveViewKind(kind)) {
-        warnings.push(warning('word-save', `Word normalized existing revision markup: ${violation.message}`, violation.hunk));
+        normalizedRevisionHunks += 1;
         continue;
       }
     }
 
     violations.push(violation);
+  }
+
+  if (routineMembers.size > 0 || rewrittenParts > 0) {
+    const names = [...routineMembers];
+    const more = names.length > SHOWN_MEMBERS ? ` and ${names.length - SHOWN_MEMBERS} more` : '';
+    const detail = names.length === 0 ? '' : ` (${names.slice(0, SHOWN_MEMBERS).join(', ')}${more})`;
+
+    warnings.push(warning('word-save', `Word rewrote ${names.length > 0 ? names.length : rewrittenParts} package parts on save${detail}; this is routine and their content is unchanged.`, undefined));
+  }
+
+  if (otherMembers.size > 0) {
+    warnings.push(warning('word-save', `Word also rewrote package members the ops did not touch: ${[...otherMembers].join(', ')}. Check they are unchanged in content.`, undefined));
+  }
+
+  if (customXmlItems > 0) {
+    warnings.push(warning('word-save', `Word re-serialized ${customXmlItems} custom XML item${customXmlItems === 1 ? '' : 's'}.`, undefined));
+  }
+
+  if (normalizedRevisionHunks > 0) {
+    warnings.push(warning('word-save', `Word normalized existing revision markup in ${normalizedRevisionHunks} hunk${normalizedRevisionHunks === 1 ? '' : 's'}; text in both views is unchanged.`, undefined));
   }
 
   return { status: violations.length === 0 ? 'PASS' : 'FAIL', violations, warnings };
