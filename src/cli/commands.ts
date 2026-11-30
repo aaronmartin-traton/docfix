@@ -36,7 +36,7 @@ Usage:
   docxtool word save <DOC>
   docxtool word snapshot <DOC> -o OUT.docx [--strict]
   docxtool word publish <DOC> <PATCHED> [--ops OPS] [--if-open fail|close]
-  docxtool word apply <DOC> <OPS> [--direct] [--author NAME] [--keep-open] [--word-check]
+  docxtool word apply <DOC> <OPS> [--direct] [--author NAME]
   docxtool word fields <DOC> [--dry-run]
 
 Sources may be files or <rev>:<path> Git revisions.
@@ -50,7 +50,6 @@ Options:
   --direct                  Apply untracked/direct changes (default: tracked)
   --ops OPS                 Operations file (verify, word publish)
   --if-open fail|close      Refuse (default) or save a dirty open document before word publish
-  --keep-open               Leave the Word document open after word apply
   --strict                  Exit 1 when word snapshot misses relationship parts
   --author NAME             Override the resolved Word author
   --dry-run                 Verify and report without writing a patched file
@@ -74,7 +73,7 @@ Examples:
   docxtool word save req/live.docx
   docxtool word snapshot req/live.docx -o live-buffer.docx --strict
   docxtool word publish req/live.docx patched.docx --ops changes.jsonl
-  docxtool word apply req/live.docx changes.jsonl --word-check
+  docxtool word apply req/live.docx changes.jsonl
   docxtool word fields req/live.docx --dry-run
 `;
 
@@ -451,7 +450,7 @@ async function runWordApply(args: CliArgs): Promise<number> {
   const opsSpec = args.sources[1];
 
   if (docSpec === undefined || opsSpec === undefined) {
-    throw new DocxError('USAGE', 'Usage: docxtool word apply <DOC> <OPS> [--direct] [--author NAME] [--keep-open] [--word-check].');
+    throw new DocxError('USAGE', 'Usage: docxtool word apply <DOC> <OPS> [--direct] [--author NAME].');
   }
 
   const target = await loadModelSource(docSpec);
@@ -463,23 +462,16 @@ async function runWordApply(args: CliArgs): Promise<number> {
     model: target.model,
     ops,
     tracked: args.tracked,
-    keepOpen: args.keepOpen,
     profile,
     author: args.author,
   });
 
-  let report = outcome.report;
-
-  if (report.status === 'PASS' && args.wordCheck) {
-    const issue = await wordCheck(await readFile(target.label), target.label);
-
-    if (issue !== undefined) report = { ...report, status: 'FAIL', violations: [...report.violations, issue] };
-  }
+  const report = outcome.report;
 
   writeOutput(JSON.stringify({ applied: outcome.applied, verification: report }, null, 2));
 
   if (report.status !== 'PASS') {
-    process.stderr.write(`error[VERIFY_FAILED]: ${report.violations[0]?.message ?? 'Post-apply verification failed; the document is already saved.'}\n`);
+    process.stderr.write(`error[VERIFY_FAILED]: ${report.violations[0]?.message ?? 'Post-apply verification failed; the edits remain unsaved in the open document.'}\n`);
 
     return 4;
   }

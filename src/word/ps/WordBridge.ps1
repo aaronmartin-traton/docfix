@@ -37,7 +37,7 @@ $script:alertsCaptured = $false
 $script:automationCaptured = $false
 $script:errorCode = $null
 $script:lastComHresult = $null
-$script:keepOpen = $false
+$script:partialApply = $null
 $script:failed = $false
 $script:rpcRejections = 0
 $script:cleanupFailures = [System.Collections.Generic.List[string]]::new()
@@ -325,9 +325,6 @@ function Close-OpenedDocument {
     if ($null -eq $script:openedDocument) {
         return
     }
-    if ($script:keepOpen -and -not $Force) {
-        return
-    }
     $document = $script:openedDocument
     $script:openedDocument = $null
     try {
@@ -361,6 +358,21 @@ function Restore-WordState {
     }
 }
 
+function Get-OwnedWordProcess {
+    if ($script:wordProcessId -le 0) {
+        return $null
+    }
+    $process = Get-Process -Id $script:wordProcessId -ErrorAction SilentlyContinue
+    if ($null -eq $process -or $process.ProcessName -ne 'WINWORD') {
+        return $null
+    }
+    # A reused PID belongs to someone else; only the process recorded at start is owned.
+    if ($script:wordStartTicks -ne 0 -and $process.StartTime.ToUniversalTime().Ticks -ne $script:wordStartTicks) {
+        return $null
+    }
+    return $process
+}
+
 function Close-WordApplication {
     if ($null -eq $script:app) {
         return
@@ -376,22 +388,19 @@ function Close-WordApplication {
             Add-CleanupFailure ("Could not quit Word: {0}" -f $_.Exception.Message)
         }
         for ($wait = 0; $wait -lt 50; $wait++) {
-            if (@(Get-WinwordProcessIds | Where-Object { $script:preexistingWordPids -notcontains $_ }).Count -eq 0) {
+            if ($null -eq (Get-OwnedWordProcess)) {
                 break
             }
             Start-Sleep -Milliseconds 100
         }
-        # Word can start a sibling WINWORD process for the automation instance, so stop every
-        # process that appeared during this command; the pre-existing list keeps user instances safe.
-        foreach ($createdId in @(Get-WinwordProcessIds | Where-Object { $script:preexistingWordPids -notcontains $_ })) {
-            $created = Get-Process -Id $createdId -ErrorAction SilentlyContinue
-            if ($null -eq $created -or $created.ProcessName -ne 'WINWORD') {
-                continue
-            }
-            Stop-Process -Id $createdId -Force -ErrorAction SilentlyContinue
+        # Only the automation process recorded for this invocation is stopped. Other WINWORD
+        # processes, including ones the user starts while this command runs, are never touched.
+        $owned = Get-OwnedWordProcess
+        if ($null -ne $owned) {
+            Stop-Process -Id $owned.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Milliseconds 200
-            if ($null -ne (Get-Process -Id $createdId -ErrorAction SilentlyContinue)) {
-                Add-CleanupFailure ("Could not stop WINWORD process {0} started by this command." -f $createdId)
+            if ($null -ne (Get-OwnedWordProcess)) {
+                Add-CleanupFailure ("Could not stop WINWORD process {0} started by this command." -f $owned.Id)
             }
         }
     }
@@ -1180,20 +1189,15 @@ function Invoke-ApplyCommand {
     if ($null -ne $trackedValue) {
         $tracked = [bool]$trackedValue
     }
-    $save = $false
-    $saveValue = Get-PropertyOrNull $Params 'save'
-    if ($null -ne $saveValue) {
-        $save = [bool]$saveValue
-    }
-    $keepOpen = $false
-    $keepOpenValue = Get-PropertyOrNull $Params 'keepOpen'
-    if ($null -ne $keepOpenValue) {
-        $keepOpen = [bool]$keepOpenValue
-    }
-    $script:keepOpen = $keepOpen
+    $failedOperation = $null
 
     Initialize-WordApplication
-    $document = Get-WordDocument $script:app $documentPath
+    # Live apply edits only a document the user already has open; it never opens, saves, or closes one.
+    $document = Find-OpenWordDocument $script:app $documentPath
+    if ($null -eq $document) {
+        Throw-WordError 'The document is not open in Word. Open it in Word first: word apply edits the live document and never saves implicitly.'
+    }
+    $script:documentWasOpen = $true
     $previousTrackRevisions = [bool](Invoke-WordCall 'track revisions read' { [bool]$document.TrackRevisions })
     Invoke-WordCall 'track revisions set' { $document.TrackRevisions = $tracked; $true } | Out-Null
     $revisionsBefore = [int](Invoke-WordCall 'revisions count' { [int]$document.Revisions.Count })
@@ -1207,6 +1211,7 @@ function Invoke-ApplyCommand {
                 $detail = Invoke-ComOperation $document $operation $operationIndex
             }
             catch {
+                $failedOperation = [ordered]@{ index = $operationIndex; op = $operationName; message = $_.Exception.Message }
                 throw ('Operation {0} ({1}) failed: {2}' -f $operationIndex, $operationName, $_.Exception.Message)
             }
             $entry = [ordered]@{
@@ -1232,19 +1237,22 @@ function Invoke-ApplyCommand {
         }
     }
     if ($null -ne $operationFailure) {
+        # Word has no rollback: operations before the failed one stay in the live buffer, unsaved.
+        $documentSaved = $null
+        try { $documentSaved = [bool](Invoke-WordCall 'document saved' { [bool]$document.Saved }) } catch { }
+        $script:partialApply = [ordered]@{
+            completed     = [object[]]$applied.ToArray()
+            failed        = $failedOperation
+            documentSaved = $documentSaved
+        }
         throw $operationFailure
     }
 
-    if ($save) {
-        Invoke-WordCall 'document save' { $document.Save(); $true } | Out-Null
-    }
-    if ($keepOpen -and $script:ownedWord) {
-        try { Invoke-WordCall 'show application' { $script:app.Visible = $true; $true } | Out-Null } catch { }
-    }
     return [ordered]@{
         ok             = $true
         applied        = [object[]]$applied.ToArray()
         revisionsAdded = ($revisionsAfter - $revisionsBefore)
+        saved          = [bool](Invoke-WordCall 'document saved' { [bool]$document.Saved })
     }
 }
 
@@ -1367,6 +1375,9 @@ catch {
     if ($null -ne $script:lastComHresult -and $script:lastComHresult -ne 0) {
         $errorObject.hresult = Format-HResult $script:lastComHresult
     }
+    if ($null -ne $script:partialApply) {
+        $errorObject.partial = $script:partialApply
+    }
     $outcome = [ordered]@{
         ok    = $false
         error = $errorObject
@@ -1392,13 +1403,7 @@ finally {
         Add-CleanupFailure ("Word state cleanup failed: {0}" -f $_.Exception.Message)
     }
     try {
-        if ($script:failed -or -not $script:keepOpen) {
-            Close-WordApplication
-        }
-        else {
-            try { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($script:app) } catch { }
-            $script:app = $null
-        }
+        Close-WordApplication
     }
     catch {
         Add-CleanupFailure ("Word application cleanup failed: {0}" -f $_.Exception.Message)

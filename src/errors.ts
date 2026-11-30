@@ -15,6 +15,7 @@ export type DocxErrorCode =
   | 'VERIFY_FAILED'
   | 'WORD_FAILED'
   | 'WORD_DOC_DIRTY'
+  | 'WORD_PARTIAL_APPLY'
   | 'WORD_UNAVAILABLE';
 
 export class DocxError extends Error {

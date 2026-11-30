@@ -33,7 +33,6 @@ export interface CliArgs {
   readonly dryRun: boolean;
   readonly wordCheck: boolean;
   readonly ifOpen: IfOpen;
-  readonly keepOpen: boolean;
 }
 
 const VALUE_FLAGS = new Set([
@@ -62,7 +61,6 @@ const BOOLEAN_FLAGS = new Set([
   'tracked',
   'dry-run',
   'word-check',
-  'keep-open',
 ]);
 
 type FlagValue = string | true;
@@ -227,7 +225,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   const dryRun = hasOption(flags, 'dry-run');
   const wordCheck = hasOption(flags, 'word-check');
   const ifOpen = ifOpenChoice(flags);
-  const keepOpen = hasOption(flags, 'keep-open');
   const hasRenderOption = hasOption(flags, 'dpi') || hasOption(flags, 'out');
   const wordApply = command === 'word' && wordCommand === 'apply';
   const wordPublish = command === 'word' && wordCommand === 'publish';
@@ -266,8 +263,8 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     throw new DocxError('USAGE', '--dry-run is only valid with patch or word fields.');
   }
 
-  if (wordCheck && command !== 'patch' && !wordApply && !(command === 'diff' && format === 'redline')) {
-    throw new DocxError('USAGE', '--word-check is only valid with patch, redline diff, or word apply.');
+  if (wordCheck && command !== 'patch' && !(command === 'diff' && format === 'redline')) {
+    throw new DocxError('USAGE', '--word-check is only valid with patch or redline diff.');
   }
 
   if (author !== undefined && command !== 'patch' && command !== 'verify' && !wordApply && !(command === 'diff' && format === 'redline')) {
@@ -283,8 +280,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   }
 
   if (hasOption(flags, 'if-open') && !wordPublish) throw new DocxError('USAGE', '--if-open is only valid with word publish.');
-
-  if (keepOpen && !wordApply) throw new DocxError('USAGE', '--keep-open is only valid with word apply.');
 
   if (strict && !wordSnapshot) throw new DocxError('USAGE', '--strict is only valid with word snapshot.');
 
@@ -329,7 +324,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     dryRun,
     wordCheck,
     ifOpen,
-    keepOpen,
   };
 
   if (command === 'help' || command === 'version') return { ...common, sources: [] };

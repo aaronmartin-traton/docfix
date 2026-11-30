@@ -67,7 +67,7 @@ bun src/main.ts word status req/AE576_Brake_Function_Switch_Handler_3120519.docx
 bun src/main.ts word save req/AE576_Brake_Function_Switch_Handler_3120519.docx
 bun src/main.ts word snapshot req/AE576_Brake_Function_Switch_Handler_3120519.docx -o live-buffer.docx --strict
 bun src/main.ts word publish req/AE576_Brake_Function_Switch_Handler_3120519.docx patched.docx --ops changes.jsonl
-bun src/main.ts word apply req/AE576_Brake_Function_Switch_Handler_3120519.docx changes.jsonl --word-check
+bun src/main.ts word apply req/AE576_Brake_Function_Switch_Handler_3120519.docx changes.jsonl
 bun src/main.ts word fields req/AE576_Brake_Function_Switch_Handler_3120519.docx --dry-run
 ```
 
@@ -97,9 +97,9 @@ the target; preserve that recovery copy and inspect it before restoring anything
 Publishing requires a regular local file. Read-only files and reparse points
 (including symbolic links and cloud placeholders) are refused.
 
-`apply` runs the ops in Word itself with Track Changes (default) or `--direct`, saves with `Document.Save()`, and then verifies the saved result against the ops; `--keep-open` leaves the document open and `--word-check` opens the saved file again without repair. `fields` refreshes body and header/footer fields with Track Changes temporarily off and restores it. Word's user name is never changed: `--author` on `word apply` requires Word to already use that name.
+`apply` runs the ops in the live buffer of a document that is already open and saved in Word, with Track Changes (default) or `--direct`. It never opens, saves, or closes the document: it refuses a document that is not open or has unsaved changes, verifies a snapshot of the buffer against the ops, and leaves persisting to the explicit `word save`. If an operation fails midway, Word has no rollback: the earlier operations stay applied in the open buffer, unsaved. The error (`WORD_PARTIAL_APPLY`) lists the completed and failed operation indices and Word's saved state; review with `word snapshot`, then undo in Word (Ctrl+Z) or close the document without saving. `fields` refreshes body and header/footer fields with Track Changes temporarily off and restores it. Word's user name is never changed: `--author` on `word apply` requires Word to already use that name.
 
-Word rewrites metadata, package parts, sections, custom XML, existing revision markup, `[Content_Types].xml`, relationship parts, `docProps`, `docMetadata`, and `word/media` on every save, and normalizes punctuation (`0x00 - ` to `0x00- `); those differences are reported as `word-save` warnings. Content changes outside the applied ops, guard findings, and unparseable output stay violations (exit 4, with the file already saved). Every WINWORD process a command starts is stopped, including a second automation process; processes that existed beforehand are never touched, and Word's `UserName`, options, and registry are never changed. `word` commands need Microsoft Word and Windows PowerShell.
+Word rewrites metadata, package parts, sections, custom XML, existing revision markup, `[Content_Types].xml`, relationship parts, `docProps`, `docMetadata`, and `word/media` when it serializes a document, and normalizes punctuation (`0x00 - ` to `0x00- `); those differences are reported as `word-save` warnings. Content changes outside the applied ops, guard findings, and unparseable output stay violations (exit 4; the edits remain unsaved in the open document). A command stops only the WINWORD process it started and recorded (matched by process ID and start time); other Word processes, including ones started while the command runs, are never touched, and Word's `UserName`, options, and registry are never changed. `word` commands need Microsoft Word and Windows PowerShell.
 
 Markdown reports use a 200-line budget by default. Set `--max-lines N` to change it or use `--detail` to disable truncation. JSON reports contain the full diff result and are not line-budgeted. `--strict-identity` preserves the report but exits with code 4 when an identity guard error is found.
 
