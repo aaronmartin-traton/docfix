@@ -13,17 +13,6 @@ param(
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $ErrorActionPreference = 'Stop'
 
-Add-Type -AssemblyName System.IO.Compression | Out-Null
-Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class DocxWordWindow {
-    [DllImport("user32.dll")]
-    public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
-}
-'@ | Out-Null
-
 $script:stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $script:app = $null
 $script:ownedWord = $false
@@ -164,10 +153,29 @@ function Get-PropertyOrNull {
 
 function Get-WordProcessIdForApplication {
     param($Application)
+    $processes = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue)
+    if ($processes.Count -eq 0) {
+        return 0
+    }
+    # One WINWORD process is the common case and needs no window lookup (Application.Hwnd and the
+    # P/Invoke compile together cost seconds on every command).
+    if ($processes.Count -eq 1) {
+        return [int]$processes[0].Id
+    }
     $candidate = 0
     try {
         $handle = [long]$Application.Hwnd
         if ($handle -ne 0) {
+            if (-not ('DocxWordWindow' -as [type])) {
+                Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DocxWordWindow {
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+}
+'@ | Out-Null
+            }
             $windowProcessId = [uint32]0
             [void][DocxWordWindow]::GetWindowThreadProcessId([IntPtr]$handle, [ref]$windowProcessId)
             $candidate = [int]$windowProcessId
@@ -176,12 +184,8 @@ function Get-WordProcessIdForApplication {
     catch {
         $candidate = 0
     }
-    $processes = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue)
     if ($candidate -gt 0 -and @($processes | Where-Object { $_.Id -eq $candidate }).Count -gt 0) {
         return $candidate
-    }
-    if ($processes.Count -eq 1) {
-        return [int]$processes[0].Id
     }
     return 0
 }
@@ -573,6 +577,7 @@ function ConvertTo-FlatOpcPackage {
         [void][IO.Directory]::CreateDirectory($outDirectory)
     }
     $temporaryPath = Join-Path $outDirectory ('.{0}.{1}.tmp' -f [IO.Path]::GetFileName($OutPath), [Guid]::NewGuid().ToString('N'))
+    Add-Type -AssemblyName System.IO.Compression | Out-Null
     try {
         $fileStream = [IO.File]::Open($temporaryPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         try {

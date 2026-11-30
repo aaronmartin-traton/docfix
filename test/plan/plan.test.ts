@@ -239,6 +239,25 @@ describe('plan compiler', () => {
     expect(result.ops[0]).toMatchObject({ op: 'replaceText', loc: 't1:r0:c0:p1', text: 'Requirement body new wording.' });
   });
 
+  test('expands a requirement spanning table rows to body edits in its other column', () => {
+    const spanning = (body: string): string => table([
+      `<w:tr><w:tc>${paragraph('AER576_2', 'req2-id')}</w:tc><w:tc>${paragraph(body, 'req2-body')}</w:tc></w:tr>`,
+      `<w:tr><w:tc><w:p w14:paraId="req2-mod"><w:r><w:t>Last Modified in TW2618</w:t></w:r></w:p></w:tc><w:tc>${plainParagraph('')}</w:tc></w:tr>`,
+    ]);
+
+    const a = model(spanning('Old wording.'));
+    const b = model(spanning('New wording.'));
+    const diff = pair(a, b, 'ae');
+    const requirement = diff.hunks.find((hunk) => hunk.kind === 'requirement');
+
+    if (requirement === undefined) throw new Error('Expected the fixture to produce a requirement hunk.');
+    const result = compilePlan(diff, a, b, [requirement.id]);
+
+    expect(result.skipped).toEqual([]);
+    expect(result.ops).toHaveLength(1);
+    expect(result.ops[0]).toMatchObject({ op: 'setCell', loc: 't0:r0:c1', text: 'New wording.' });
+  });
+
   test('reports non-compilable selected hunks and rejects unknown hunk ids', () => {
     const a = model(paragraph('Old', 'p'));
     const b = model(paragraph('New', 'p'), [], [{ loc: 'p0:f0', part: 'word/document.xml', instr: 'AUTHOR', result: 'Ada' }]);

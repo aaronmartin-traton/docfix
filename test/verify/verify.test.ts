@@ -53,7 +53,7 @@ describe('patch verifier', () => {
     expect(report.warnings).toEqual([
       expect.objectContaining({
         check: 'requirement-tw-token',
-        message: expect.stringContaining('Last Modified TW token'),
+        message: expect.stringMatching(/still says "Last Modified in TW\d{4}"/u),
         hunk: expect.any(String),
       }),
     ]);

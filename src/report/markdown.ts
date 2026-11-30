@@ -1,4 +1,5 @@
 import type { DiffResult, Hunk, HunkKind, HunkOp } from '../diff/types.ts';
+import { locatorWithinRowScope, rowScope } from '../diff/scope.ts';
 import type { PageDiff } from '../render/index.ts';
 
 interface ReportLine {
@@ -95,15 +96,25 @@ function rangesOverlap(left: LocatorRange | undefined, right: LocatorRange | und
   return left !== undefined && right !== undefined && left.start <= right.end && right.start <= left.end;
 }
 
+function inTableRequirement(start: string | undefined, end: string | undefined, loc: string | undefined): boolean {
+  if (start === undefined || end === undefined || loc === undefined) return false;
+  const rows = rowScope(start, end);
+
+  return rows !== undefined && locatorWithinRowScope(rows, loc);
+}
+
 function requirementBodyIds(requirement: Hunk, hunks: readonly Hunk[]): string {
   const oldRange = requirementRange(requirement.oldLoc, requirement.oldText);
   const newRange = requirementRange(requirement.newLoc, requirement.newText);
   const ids: string[] = [];
 
   for (const hunk of hunks) {
-    if (hunk.story !== 'body' || hunk.kind !== 'paragraph') continue;
+    if (hunk.story !== 'body' || (hunk.kind !== 'paragraph' && hunk.kind !== 'cell')) continue;
 
-    if (rangesOverlap(oldRange, locatorRange(hunk.oldLoc)) || rangesOverlap(newRange, locatorRange(hunk.newLoc))) {
+    const inRows = inTableRequirement(requirement.oldLoc, requirement.oldEndLoc, hunk.oldLoc)
+      || inTableRequirement(requirement.newLoc, requirement.newEndLoc, hunk.newLoc);
+
+    if (inRows || rangesOverlap(oldRange, locatorRange(hunk.oldLoc)) || rangesOverlap(newRange, locatorRange(hunk.newLoc))) {
       ids.push(hunk.id);
     }
   }

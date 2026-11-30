@@ -25,6 +25,8 @@ function draft(op: HunkDraft['op'], id: string, oldRequirement: Requirement | un
     story: 'body',
     oldLoc: oldRequirement?.startLoc,
     newLoc: newRequirement?.startLoc,
+    oldEndLoc: oldRequirement?.endLoc,
+    newEndLoc: newRequirement?.endLoc,
     key: id,
     oldText,
     newText,

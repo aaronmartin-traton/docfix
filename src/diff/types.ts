@@ -30,6 +30,9 @@ export interface Hunk {
   readonly story: string;
   readonly oldLoc: string | undefined;
   readonly newLoc: string | undefined;
+  /** Last locator of a requirement hunk's span, so table requirements can be matched row by row. */
+  readonly oldEndLoc?: string | undefined;
+  readonly newEndLoc?: string | undefined;
   /** Row key, requirement id, comment id, property name, part name, field instruction. */
   readonly key: string | undefined;
   readonly oldText: string | undefined;

@@ -1,3 +1,4 @@
+import { locatorWithinRowScope, rowScope, stripBodyPrefix } from '../diff/scope.ts';
 import { diffModels } from '../diff/index.ts';
 import { alignSequences } from '../diff/align.ts';
 import type { Hunk, GuardFinding } from '../diff/types.ts';
@@ -41,11 +42,6 @@ interface BlockLocation {
   readonly paraId: string | undefined;
   readonly kind: Block['kind'];
   readonly text: string;
-}
-
-
-function stripBodyPrefix(location: string): string {
-  return location.startsWith('body:') ? location.slice('body:'.length) : location;
 }
 
 function paragraphRange(location: string): ParagraphRange | undefined {
@@ -188,33 +184,6 @@ function requirementScopes(model: DocModel, profile: Profile): Map<string, Requi
   }
 
   return result;
-}
-
-interface RowScope {
-  readonly table: string;
-  readonly firstRow: number;
-  readonly lastRow: number;
-}
-
-function rowScope(startLoc: string, endLoc: string): RowScope | undefined {
-  const pattern = /^(.*?t\d+):r(\d+):c\d+/u;
-  const first = pattern.exec(stripBodyPrefix(startLoc));
-  const last = pattern.exec(stripBodyPrefix(endLoc));
-
-  if (first === null || last === null || first[1] !== last[1]) return undefined;
-
-  return { table: first[1] ?? '', firstRow: Number(first[2]), lastRow: Number(last[2]) };
-}
-
-function locatorWithinRowScope(scope: RowScope, candidate: string): boolean {
-  const normalized = stripBodyPrefix(candidate);
-  const prefix = `${scope.table}:r`;
-
-  if (!normalized.startsWith(prefix)) return false;
-
-  const row = /^(\d+)/u.exec(normalized.slice(prefix.length));
-
-  return row !== null && Number(row[1]) >= scope.firstRow && Number(row[1]) <= scope.lastRow;
 }
 
 function locatorWithinRequirement(scopes: readonly RequirementScope[] | undefined, candidate: string): boolean {
@@ -630,9 +599,14 @@ export function verifyPatch(
 
   for (const hunk of acceptedDiff.hunks) {
     if (profile.name === 'ae' && hunk.kind === 'requirement' && hunk.notes.includes('lastModified TW token did not advance or is missing')) {
+      const token = /Last\s+Modified\s+in\s+(TW\d{4})/iu.exec(hunk.newText ?? '')?.[1];
+      const id = hunk.key ?? '(unknown)';
+
       warnings.push({
         check: 'requirement-tw-token',
-        message: `Requirement ${hunk.key ?? '(unknown)'} has a missing or unchanged Last Modified TW token.`,
+        message: token === undefined
+          ? `Requirement ${id} changed but has no "Last Modified in TW" line; add one with the current TW.`
+          : `Requirement ${id} changed but still says "Last Modified in ${token}"; update it to the current TW if this edit ships.`,
         hunk: hunk.id,
       });
     }
