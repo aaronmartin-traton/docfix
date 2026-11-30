@@ -43,6 +43,12 @@ const WORD_SERIALIZATION_KINDS: ReadonlySet<HunkKind> = new Set<HunkKind>(['meta
 /** Routine package member names listed in the grouped rewrite warning before it says "and N more". */
 const SHOWN_MEMBERS = 4;
 
+const SERIALIZED_KIND_LABELS: Readonly<Partial<Record<HunkKind, string>>> = {
+  metadata: 'document properties',
+  revision: 'revision bookkeeping',
+  section: 'section properties',
+};
+
 /**
  * Whether Word's own save can legitimately produce this hunk kind in the original view: package
  * parts, core properties, existing revision markup, comment threads (comments are not revisions),
@@ -348,6 +354,7 @@ export function verifyWordApply(
   let rewrittenParts = 0;
   let customXmlItems = 0;
   let normalizedRevisionHunks = 0;
+  const serializedKinds = new Map<HunkKind, string[]>();
 
   for (const violation of report.violations) {
     if (violation.check === 'planned-scope' && violation.hunk !== undefined && serializationHunks.has(violation.hunk)) {
@@ -356,7 +363,11 @@ export function verifyWordApply(
         continue;
       }
 
-      warnings.push(warning('word-save', `Word re-serialized this hunk: ${violation.message}`, violation.hunk));
+      const hunk = acceptedHunks.get(violation.hunk);
+      const notes = serializedKinds.get(hunk?.kind ?? 'part') ?? [];
+
+      notes.push(...(hunk?.notes ?? []));
+      serializedKinds.set(hunk?.kind ?? 'part', notes);
       continue;
     }
 
@@ -409,6 +420,12 @@ export function verifyWordApply(
 
   if (customXmlItems > 0) {
     warnings.push(warning('word-save', `Word re-serialized ${customXmlItems} custom XML item${customXmlItems === 1 ? '' : 's'}.`, undefined));
+  }
+
+  for (const [kind, notes] of serializedKinds) {
+    const detail = notes.length === 0 ? '' : `: ${[...new Set(notes)].join('; ')}`;
+
+    warnings.push(warning('word-save', `Word updated ${SERIALIZED_KIND_LABELS[kind] ?? kind} on save${detail}. Text in both views is unchanged.`, undefined));
   }
 
   if (normalizedRevisionHunks > 0) {
