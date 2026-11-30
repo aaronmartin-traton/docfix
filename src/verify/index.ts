@@ -1,3 +1,4 @@
+import { locatorWithinRowScope, rowScope, stripBodyPrefix } from '../diff/scope.ts';
 import { diffModels } from '../diff/index.ts';
 import { alignSequences } from '../diff/align.ts';
 import type { Hunk, GuardFinding } from '../diff/types.ts';
@@ -41,11 +42,6 @@ interface BlockLocation {
   readonly paraId: string | undefined;
   readonly kind: Block['kind'];
   readonly text: string;
-}
-
-
-function stripBodyPrefix(location: string): string {
-  return location.startsWith('body:') ? location.slice('body:'.length) : location;
 }
 
 function paragraphRange(location: string): ParagraphRange | undefined {
@@ -194,13 +190,17 @@ function locatorWithinRequirement(scopes: readonly RequirementScope[] | undefine
   if (scopes === undefined) return false;
   const candidateRange = paragraphRange(candidate);
 
-  if (candidateRange === undefined) return false;
-
   for (const scope of scopes) {
+    const rows = rowScope(scope.startLoc, scope.endLoc);
+
+    if (rows !== undefined && locatorWithinRowScope(rows, candidate)) return true;
+
     const first = paragraphRange(scope.startLoc);
     const last = paragraphRange(scope.endLoc);
 
-    if (first === undefined || last === undefined || first.prefix !== last.prefix || first.prefix !== candidateRange.prefix) continue;
+    if (candidateRange === undefined || first === undefined || last === undefined) continue;
+
+    if (first.prefix !== last.prefix || first.prefix !== candidateRange.prefix) continue;
 
     if (candidateRange.first >= first.first && candidateRange.last <= last.last) return true;
   }
@@ -384,11 +384,16 @@ function hunkIsWithinAppliedRegion(
   outputLocations: readonly BlockLocation[],
   alignment: BlockLocationAlignment,
   requirements: ReadonlyMap<string, readonly RequirementScope[]>,
+  importedParts: ReadonlySet<string>,
 ): boolean {
   const hunkLocations = [hunk.oldLoc, hunk.newLoc].filter((location): location is string => location !== undefined);
 
   for (const operation of applied) {
     if ((hunk.kind === 'comment' || hunk.kind === 'part') && commentOperationTouches(input, hunk, operation)) return true;
+
+    const copiesContent = operation.op.op === 'copyBlocks' || operation.op.op === 'copyRow';
+
+    if (hunk.kind === 'part' && copiesContent && hunkLocations.some((location) => importedParts.has(location))) return true;
 
     for (const touched of operation.touched) {
 
@@ -396,6 +401,9 @@ function hunkIsWithinAppliedRegion(
 
       for (const location of hunkLocations) {
         if (locatorWithin(touched, location)) return true;
+
+        // A one-paragraph cell is reported as a cell hunk; editing its paragraph changes that cell.
+        if (hunk.kind === 'cell' && hunk.op === 'changed' && locatorWithin(location, touched)) return true;
 
         const insertsBlocks = operation.op.op === 'copyBlocks' || operation.op.op === 'insertParagraphs';
 
@@ -594,14 +602,19 @@ export function verifyPatch(
 
   for (const hunk of acceptedDiff.hunks) {
     if (profile.name === 'ae' && hunk.kind === 'requirement' && hunk.notes.includes('lastModified TW token did not advance or is missing')) {
+      const token = /Last\s+Modified\s+in\s+(TW\d{4})/iu.exec(hunk.newText ?? '')?.[1];
+      const id = hunk.key ?? '(unknown)';
+
       warnings.push({
         check: 'requirement-tw-token',
-        message: `Requirement ${hunk.key ?? '(unknown)'} has a missing or unchanged Last Modified TW token.`,
+        message: token === undefined
+          ? `Requirement ${id} changed but has no "Last Modified in TW" line; add one with the current TW.`
+          : `Requirement ${id} changed but still says "Last Modified in ${token}"; update it to the current TW if this edit ships.`,
         hunk: hunk.id,
       });
     }
 
-    if (!hunkIsWithinAppliedRegion(hunk, applied, input, inputLocations, outputLocations, alignment, requirements)) {
+    if (!hunkIsWithinAppliedRegion(hunk, applied, input, inputLocations, outputLocations, alignment, requirements, new Set(changedParts ?? []))) {
       violations.push({
         check: 'planned-scope',
         message: `Accepted-view change is outside every applied operation's touched region (${hunk.kind}: ${hunk.notes.join('; ')}).`,

@@ -11,7 +11,7 @@ import { runWordCommand } from './bridge.ts';
 import type { ApplyParams, WordBridgeOptions } from './bridge.ts';
 import { planComApply, verifyWordApply } from './apply.ts';
 import type { ComApplyPlan } from './apply.ts';
-import { isWordProcessRunning, planPublish, publishDocument, replaceFileAtomically, verifyPublish } from './publish.ts';
+import { publishDocument, verifyPublish } from './publish.ts';
 import type { PublishOutcome, PublishPlan } from './publish.ts';
 import type { PartBlob } from './flat-opc.ts';
 import { auditRelationshipParts } from './flat-opc.ts';
@@ -19,7 +19,7 @@ import type { WordApply, WordFields, WordSave, WordSnapshot, WordStatus } from '
 import type { PatchContext } from '../patch/index.ts';
 import type { VerifyReport } from '../verify/index.ts';
 
-export { runWordCommand } from './bridge.ts';
+export { runWordCommand, WordPartialApplyError } from './bridge.ts';
 
 export type {
   ApplyParams,
@@ -51,7 +51,7 @@ export { planPublish, publishDocument, replaceFileAtomically, verifyPublish } fr
 
 export type { PublishOutcome, PublishPlan } from './publish.ts';
 
-export type { ComHints, ComOperation, WordApply, WordFields, WordPublish, WordSave, WordSnapshot, WordStatus } from './types.ts';
+export type { ComHints, ComOperation, WordApply, WordFailedOperation, WordFields, WordPartialApply, WordPublish, WordSave, WordSnapshot, WordStatus } from './types.ts';
 
 export interface WordPublishRequest {
   readonly docPath: string;
@@ -79,7 +79,6 @@ export interface WordApplyRequest {
   readonly model: DocModel;
   readonly ops: readonly Op[];
   readonly tracked: boolean;
-  readonly keepOpen: boolean;
   readonly profile: Profile;
   readonly author: string | undefined;
   readonly bridge?: WordBridgeOptions;
@@ -146,34 +145,6 @@ export async function wordSnapshot(path: string, outPath: string, options?: Word
   return { ...result, missingRelationshipParts: Array.from(missing).sort() };
 }
 
-/**
- * Saves the buffer of a document that is open in Word, refusing when the saved bytes would not
- * match the file the patch was planned against: replacing it would discard edits made after the
- * plan (typically ones the user typed since the snapshot).
- */
-async function saveOpenDocument(path: string, ifOpen: 'fail' | 'close', bridge?: WordBridgeOptions): Promise<void> {
-  if (ifOpen === 'fail') {
-    throw new DocxError(
-      'WORD_DOC_DIRTY',
-      'The document has unsaved changes; refusing to replace it. Save it in Word, or pass --if-open close to save and retry.',
-    );
-  }
-
-  const before = await readFile(path);
-  const saved = await runWordCommand('save', { path }, bridge);
-
-  if (!saved.wasDirty) return;
-
-  const after = await readFile(path);
-
-  if (Buffer.compare(before, after) !== 0) {
-    throw new DocxError(
-      'WORD_DOC_DIRTY',
-      'The open document has changes the patched file does not contain; the save would be discarded by the replacement. Run `docxtool word snapshot`, plan and patch from that snapshot, then publish.',
-    );
-  }
-}
-
 export async function wordPublish(request: WordPublishRequest): Promise<WordPublishOutcome> {
   const docPath = await requireWordFile(request.docPath);
   await requireWordFile(request.patchedPath);
@@ -188,45 +159,14 @@ export async function wordPublish(request: WordPublishRequest): Promise<WordPubl
 
   const expectedHash = new Bun.CryptoHasher('sha256').update(request.inputBytes).digest('hex');
 
-  const assertUnchanged = async (): Promise<void> => {
-    if (Buffer.compare(await readFile(docPath), request.inputBytes) !== 0) {
-      throw new DocxError('WORD_DOC_DIRTY', 'The document changed after verification; refusing to replace it.');
-    }
-  };
-
   const directory = await mkdtemp(join(tmpdir(), 'docxtool-publish-'));
   const patchedPath = join(directory, 'verified.docx');
 
   try {
     await writeFile(patchedPath, request.patchedBytes);
 
-    const replaced: WordPublishOutcome = {
-      verified: true,
-      report,
-      plan: 'replace',
-      published: { action: 'replaced', reopened: false, savedWasDirty: false },
-    };
-
-    if (!(await isWordProcessRunning())) {
-      await assertUnchanged();
-      await replaceFileAtomically(docPath, patchedPath);
-
-      return replaced;
-    }
-
-    const status = await wordStatus(docPath, request.bridge);
-
-    if (!status.open) {
-      await assertUnchanged();
-      await replaceFileAtomically(docPath, patchedPath);
-
-      return replaced;
-    }
-
-    if (!status.saved) await saveOpenDocument(docPath, request.ifOpen, request.bridge);
-    await assertUnchanged();
-    const plan = planPublish({ ...status, saved: true }, request.ifOpen);
-    const published = await publishDocument(docPath, patchedPath, plan, request.ifOpen, request.bridge, expectedHash);
+    const published = await publishDocument(docPath, patchedPath, 'replace', request.ifOpen, request.bridge, expectedHash);
+    const plan = published.action === 'replaced' ? 'replace' : 'save-close-replace-reopen';
 
     return { verified: true, report, plan, published };
   } finally {
@@ -234,33 +174,52 @@ export async function wordPublish(request: WordPublishRequest): Promise<WordPubl
   }
 }
 
+/**
+ * Applies ops to the live buffer of a document that is already open and saved in Word. Nothing is
+ * saved: verification reads a snapshot of the buffer, and persisting is the explicit `word save`.
+ * A mid-batch failure raises `WordPartialApplyError`; Word cannot roll back earlier operations.
+ */
 export async function wordApply(request: WordApplyRequest): Promise<WordApplyOutcome> {
   const path = await requireWordFile(request.path);
+  const status = await wordStatus(path, request.bridge);
 
-  if (request.author !== undefined) {
-    const status = await wordStatus(path, request.bridge);
+  if (!status.open) {
+    throw new DocxError('WORD_FAILED', 'The document is not open in Word. Open it in Word first: word apply edits the live document and never saves implicitly.');
+  }
 
-    if (status.userName !== request.author) {
-      const current = status.userName.length === 0 ? '(unknown)' : status.userName;
+  if (!status.saved) {
+    throw new DocxError(
+      'WORD_DOC_DIRTY',
+      'The open document has unsaved changes. Run word save (or discard them) first so the verified baseline matches the file.',
+    );
+  }
 
-      throw new DocxError(
-        'WORD_FAILED',
-        `Word is running as ${current}; docxtool never changes Word's user name or options. Set Word's user name to ${request.author} and retry.`,
-      );
-    }
+  if (request.author !== undefined && status.userName !== request.author) {
+    const current = status.userName.length === 0 ? '(unknown)' : status.userName;
+
+    throw new DocxError(
+      'WORD_FAILED',
+      `Word is running as ${current}; docxtool never changes Word's user name or options. Set Word's user name to ${request.author} and retry.`,
+    );
   }
 
   const plan = planComApply(request.model, request.ops, request.tracked);
-
-  const params: ApplyParams = request.keepOpen
-    ? { path, operations: plan.operations, tracked: request.tracked, save: true, keepOpen: true }
-    : { path, operations: plan.operations, tracked: request.tracked, save: true };
-
+  const params: ApplyParams = { path, operations: plan.operations, tracked: request.tracked };
   const applied = await runWordCommand('apply', params, request.bridge);
-  const output = loadModel(DocxPackage.open(await readFile(path)));
-  const report = verifyWordApply(request.model, output, plan.applied, request.tracked, request.profile);
+  const directory = await mkdtemp(join(tmpdir(), 'docxtool-apply-'));
 
-  return { applied, plan, report };
+  try {
+    const snapshotPath = join(directory, 'live-buffer.docx');
+
+    await wordSnapshot(path, snapshotPath, request.bridge);
+
+    const output = loadModel(DocxPackage.open(await readFile(snapshotPath)));
+    const report = verifyWordApply(request.model, output, plan.applied, request.tracked, request.profile);
+
+    return { applied, plan, report };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 /** Refreshes body and header/footer fields with Track Changes temporarily off. */

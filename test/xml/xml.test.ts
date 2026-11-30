@@ -8,6 +8,7 @@ import {
   escapeText,
   parseXml,
 } from '../../src/xml/index.ts';
+import { canonicalXml } from '../../src/xml/canonical.ts';
 import type { XmlElement, XmlText } from '../../src/xml/index.ts';
 
 const encoder = new TextEncoder();
@@ -178,5 +179,22 @@ describe('XML output helpers', () => {
       { start: 2, end: 2, insert: 'X' },
       { start: 2, end: 2, insert: encoder.encode('Y') },
     ])).toEqual(sourceBytes('abXYcd'));
+  });
+});
+
+describe('canonicalXml', () => {
+  const canon = (xml: string): string | undefined => canonicalXml(encoder.encode(xml));
+
+  test('ignores prefixes, attribute order, indentation and Word bookkeeping', () => {
+    const word = '<w:p xmlns:w="urn:w" w:rsidR="00A1" w:b="1" w:i="2">\n  <w:t> x </w:t>\n</w:p>';
+    const other = '<q:p xmlns:q="urn:w" q:i="2" q:rsidR="00FF" q:b="1"><q:t> x </q:t></q:p>';
+
+    expect(canon(word)).toBe(canon(other));
+  });
+
+  test('distinguishes text and attribute value changes', () => {
+    expect(canon('<a xmlns="urn:w"><b>one</b></a>')).not.toBe(canon('<a xmlns="urn:w"><b>two</b></a>'));
+    expect(canon('<a xmlns="urn:w" k="1"/>')).not.toBe(canon('<a xmlns="urn:w" k="2"/>'));
+    expect(canon('not xml <')).toBeUndefined();
   });
 });

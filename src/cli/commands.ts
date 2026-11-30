@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocxError } from '../errors.ts';
 import { diffModels, summarize } from '../diff/index.ts';
-import type { DiffResult, DocSummary, GuardFinding } from '../diff/types.ts';
+import type { DiffResult, GuardFinding } from '../diff/types.ts';
 import { resolveAuthor, isoNow } from '../identity/index.ts';
 import { loadModel } from '../model/index.ts';
 import type { Block, DocModel, View } from '../model/types.ts';
@@ -15,11 +15,9 @@ import { DocxPackage } from '../pkg/package.ts';
 import { getProfile } from '../profiles/index.ts';
 import type { Profile } from '../profiles/types.ts';
 import { buildInspectResult, diffResultValue, formatDiffMarkdown, formatInspectJson, formatInspectMarkdown } from '../report/index.ts';
-import type { JsonDiffResult } from '../report/index.ts';
 import { comparePages, renderDocx } from '../render/index.ts';
 import type { PageDiff } from '../render/index.ts';
-import { loadMergeRequestDocs, loadSource } from '../sources/index.ts';
-import type { MrDocPair } from '../sources/index.ts';
+import { loadSource } from '../sources/index.ts';
 import { verifyPatch } from '../verify/index.ts';
 import type { VerifyReport, VerifyViolation } from '../verify/index.ts';
 import { wordApply, wordFields, wordPublish, wordSave, wordSnapshot, wordStatus } from '../word/index.ts';
@@ -30,7 +28,6 @@ export const HELP = `docxtool — inspect, compare, and patch Word documents
 Usage:
   docxtool diff <A> <B> [options]
   docxtool diff <A> <B> --format redline -o OUT [--word-check]
-  docxtool diff --mr <ref> [--path P] [options]
   docxtool inspect <DOC> [options]
   docxtool plan <A> <B> [--hunks h3,h7|all] [-o OPS]
   docxtool patch <DOC> <OPS> -o OUT [--source B] [--direct] [--author NAME] [--dry-run] [--word-check]
@@ -39,7 +36,7 @@ Usage:
   docxtool word save <DOC>
   docxtool word snapshot <DOC> -o OUT.docx [--strict]
   docxtool word publish <DOC> <PATCHED> [--ops OPS] [--if-open fail|close]
-  docxtool word apply <DOC> <OPS> [--direct] [--author NAME] [--keep-open] [--word-check]
+  docxtool word apply <DOC> <OPS> [--direct] [--author NAME]
   docxtool word fields <DOC> [--dry-run]
 
 Sources may be files or <rev>:<path> Git revisions.
@@ -53,7 +50,6 @@ Options:
   --direct                  Apply untracked/direct changes (default: tracked)
   --ops OPS                 Operations file (verify, word publish)
   --if-open fail|close      Refuse (default) or save a dirty open document before word publish
-  --keep-open               Leave the Word document open after word apply
   --strict                  Exit 1 when word snapshot misses relationship parts
   --author NAME             Override the resolved Word author
   --dry-run                 Verify and report without writing a patched file
@@ -77,7 +73,7 @@ Examples:
   docxtool word save req/live.docx
   docxtool word snapshot req/live.docx -o live-buffer.docx --strict
   docxtool word publish req/live.docx patched.docx --ops changes.jsonl
-  docxtool word apply req/live.docx changes.jsonl --word-check
+  docxtool word apply req/live.docx changes.jsonl
   docxtool word fields req/live.docx --dry-run
 `;
 
@@ -87,17 +83,6 @@ interface LoadedModel {
   readonly model: DocModel;
   readonly label: string;
   readonly bytes: Uint8Array;
-}
-
-interface MrDocumentJson {
-  readonly path: string;
-  readonly oldPath: string;
-  readonly status: MrDocPair['status'];
-  readonly profile: string;
-  readonly base: DocSummary | undefined;
-  readonly head: DocSummary | undefined;
-  readonly diff: JsonDiffResult | undefined;
-  readonly pages: readonly PageDiff[] | undefined;
 }
 
 function modelFromBytes(bytes: Uint8Array): DocModel {
@@ -169,27 +154,6 @@ function writeOutput(text: string): void {
   process.stdout.write(`${text}\n`);
 }
 
-function documentSummary(summary: DocSummary): string {
-  return `Blocks ${summary.blocks}; tables ${summary.tables}; requirements ${summary.requirements}; comments ${summary.comments} (${summary.openComments} open); revisions ${summary.revisions}; fields ${summary.fields}; sections ${summary.sections}; media ${summary.media}.`;
-}
-
-function addedDeletedMarkdown(pair: MrDocPair, summary: DocSummary, profile: Profile, view: View, pages: readonly PageDiff[] | undefined): string {
-  const label = pair.head?.label ?? pair.base?.label ?? pair.path;
-  const pageText = pages === undefined ? '' : `\n\n## Layout — pages\n${pages.map((page) => `- Pages ${page.leftPage ?? '—'} → ${page.rightPage ?? '—'} (**${page.status}**)`).join('\n')}`;
-
-  return `## ${pair.status}: ${label}\nProfile: **${profile.name}** | View: **${view}**\n\n${documentSummary(summary)}${pageText}`;
-}
-
-interface MergeRequestJson {
-  readonly mergeRequest: string;
-  readonly view: View;
-  readonly documents: readonly MrDocumentJson[];
-}
-
-function mrJsonValue(ref: string, view: View, documents: readonly MrDocumentJson[]): MergeRequestJson {
-  return { mergeRequest: ref, view, documents };
-}
-
 async function runSingleDiff(args: CliArgs): Promise<number> {
   const sourceA = args.sources[0];
   const sourceB = args.sources[1];
@@ -221,121 +185,6 @@ async function runSingleDiff(args: CliArgs): Promise<number> {
     writeOutput(jsonReport);
   } else {
     writeOutput(formatDiffMarkdown(result, args.detail, args.maxLines, pages));
-
-    if (strictError !== undefined) writeGuardError(strictError, false);
-  }
-
-  return strictError === undefined ? 0 : 4;
-}
-
-async function loadPairModel(pair: MrDocPair, side: 'base' | 'head'): Promise<LoadedModel | undefined> {
-  const source = pair[side];
-
-  if (source === undefined) return undefined;
-
-  return { model: modelFromBytes(source.bytes), label: source.label, bytes: source.bytes };
-}
-
-function mergeRequestJson(ref: string, args: CliArgs, docs: readonly MrDocumentJson[]): string {
-  return JSON.stringify(mrJsonValue(ref, args.view, docs), null, 2);
-}
-
-async function runMergeRequestDiff(args: CliArgs): Promise<number> {
-  const ref = args.mergeRequest;
-
-  if (ref === undefined) throw new DocxError('USAGE', 'Usage: docxtool diff --mr <ref>.');
-
-  const pairs = await loadMergeRequestDocs(ref, process.cwd(), args.pathFilter);
-  const jsonDocs: MrDocumentJson[] = [];
-  const markdownDocs: string[] = [`# Merge request ${ref}`, `View: **${args.view}**`];
-  const renderRoot = args.outDir ?? join(tmpdir(), `docxtool-render-${randomUUID()}`);
-  let strictError: GuardFinding | undefined;
-
-  for (const pair of pairs) {
-    const [base, head] = await Promise.all([
-      loadPairModel(pair, 'base'),
-      loadPairModel(pair, 'head'),
-    ]);
-
-    const profile = selectedProfile(args.profile, base?.model ?? head?.model, args.view, head?.model);
-
-    if (base !== undefined && head !== undefined) {
-      const result = diffModels(base.model, head.model, profile, args.view, base.label, head.label);
-
-      const guardError = args.strictIdentity ? firstGuardError(result) : undefined;
-
-      if (strictError === undefined && guardError !== undefined) strictError = guardError;
-
-      let pages: readonly PageDiff[] | undefined;
-
-      if (args.render) {
-        const outDir = join(renderRoot, `pair-${randomUUID()}`);
-        const renderedBase = await renderDocx(base.bytes, base.label, outDir, args.dpi, 300_000);
-        const renderedHead = await renderDocx(head.bytes, head.label, outDir, args.dpi, 300_000);
-        pages = await comparePages(renderedBase, renderedHead, outDir);
-      }
-
-      jsonDocs.push({
-        path: pair.path,
-        oldPath: pair.oldPath,
-        status: pair.status,
-        profile: profile.name,
-        base: result.a,
-        head: result.b,
-        diff: diffResultValue(result),
-        pages,
-      });
-      markdownDocs.push(formatDiffMarkdown(result, args.detail, args.maxLines, pages));
-      continue;
-    }
-
-    const document = base ?? head;
-
-    if (document === undefined) continue;
-    const summary = summarize(document.model, profile, args.view, document.label);
-    const baseSummary = base === undefined ? undefined : summary;
-    const headSummary = head === undefined ? undefined : summary;
-    let pages: readonly PageDiff[] | undefined;
-
-    if (args.render) {
-      const outDir = join(renderRoot, `pair-${randomUUID()}`);
-      const rendered = await renderDocx(document.bytes, document.label, outDir, args.dpi, 300_000);
-      const pageDiffs: PageDiff[] = [];
-
-      for (let index = 0; index < rendered.pages.length; index += 1) {
-        const pageNumber = index + 1;
-        pageDiffs.push({
-          page: pageNumber,
-          status: head === undefined ? 'removed' : 'added',
-          ratio: 1,
-          diffPng: undefined,
-          leftPage: base === undefined ? undefined : pageNumber,
-          rightPage: head === undefined ? undefined : pageNumber,
-        });
-      }
-
-      pages = pageDiffs;
-    }
-
-    jsonDocs.push({
-      path: pair.path,
-      oldPath: pair.oldPath,
-      status: pair.status,
-      profile: profile.name,
-      base: baseSummary,
-      head: headSummary,
-      diff: undefined,
-      pages,
-    });
-    markdownDocs.push(addedDeletedMarkdown(pair, summary, profile, args.view, pages));
-  }
-
-  if (strictError !== undefined && args.format === 'json') {
-    writeGuardError(strictError, true);
-  } else if (args.format === 'json') {
-    writeOutput(mergeRequestJson(ref, args, jsonDocs));
-  } else {
-    writeOutput(markdownDocs.join('\n\n'));
 
     if (strictError !== undefined) writeGuardError(strictError, false);
   }
@@ -527,7 +376,7 @@ async function runRedline(args: CliArgs): Promise<number> {
 export async function runDiff(args: CliArgs): Promise<number> {
   if (args.format === 'redline') return runRedline(args);
 
-  return args.mergeRequest === undefined ? runSingleDiff(args) : runMergeRequestDiff(args);
+  return runSingleDiff(args);
 }
 
 export async function runInspect(args: CliArgs): Promise<number> {
@@ -601,7 +450,7 @@ async function runWordApply(args: CliArgs): Promise<number> {
   const opsSpec = args.sources[1];
 
   if (docSpec === undefined || opsSpec === undefined) {
-    throw new DocxError('USAGE', 'Usage: docxtool word apply <DOC> <OPS> [--direct] [--author NAME] [--keep-open] [--word-check].');
+    throw new DocxError('USAGE', 'Usage: docxtool word apply <DOC> <OPS> [--direct] [--author NAME].');
   }
 
   const target = await loadModelSource(docSpec);
@@ -613,23 +462,16 @@ async function runWordApply(args: CliArgs): Promise<number> {
     model: target.model,
     ops,
     tracked: args.tracked,
-    keepOpen: args.keepOpen,
     profile,
     author: args.author,
   });
 
-  let report = outcome.report;
-
-  if (report.status === 'PASS' && args.wordCheck) {
-    const issue = await wordCheck(await readFile(target.label), target.label);
-
-    if (issue !== undefined) report = { ...report, status: 'FAIL', violations: [...report.violations, issue] };
-  }
+  const report = outcome.report;
 
   writeOutput(JSON.stringify({ applied: outcome.applied, verification: report }, null, 2));
 
   if (report.status !== 'PASS') {
-    process.stderr.write(`error[VERIFY_FAILED]: ${report.violations[0]?.message ?? 'Post-apply verification failed; the document is already saved.'}\n`);
+    process.stderr.write(`error[VERIFY_FAILED]: ${report.violations[0]?.message ?? 'Post-apply verification failed; the edits remain unsaved in the open document.'}\n`);
 
     return 4;
   }

@@ -8,7 +8,7 @@ compatibility: Windows; docxtool on PATH (install via tools\Install-BAUtils.ps1 
 
 ## When to use
 
-Use `docxtool` to compare DOCX versions, review AE requirement changes, inspect DOCX changes in a merge request, or verify an edit touched only its intended content. Use `inspect` when one document's identity, outline, requirements, comments, or stories need review without a comparison.
+Use `docxtool` to compare DOCX versions, review AE requirement changes, or verify an edit touched only its intended content. Use `inspect` when one document's identity, outline, requirements, comments, or stories need review without a comparison.
 
 ## Commands
 
@@ -23,14 +23,13 @@ Run comparisons from the target Git checkout so `<rev>:<path>` sources resolve t
 ```powershell
 docxtool diff old.docx new.docx --profile ae --detail
 docxtool diff origin/main:req\AE576.docx req\AE576.docx --profile ae --detail
-docxtool diff --mr !123 --path req\ --profile ae --detail
 docxtool diff old.docx new.docx --format json
 docxtool diff old.docx new.docx --render
 docxtool inspect new.docx
 docxtool inspect new.docx --format json
 ```
 
-`diff A B` accepts local files or `<rev>:<path>` Git sources. Use `--mr <ref>` for a GitLab merge request and optional `--path` to filter its DOCX files. Profiles are `generic` and `ae`; AE identity is auto-detected, but specify `--profile ae` for an AE review. `--view original` compares original text rather than accepted text. JSON contains the full diff; Markdown defaults to a 200-line budget. `--detail` disables Markdown truncation; `--max-lines N` changes the budget.
+`diff A B` accepts local files or `<rev>:<path>` Git sources. Profiles are `generic` and `ae`; AE identity is auto-detected, but specify `--profile ae` for an AE review. `--view original` compares original text rather than accepted text. JSON contains the full diff; Markdown defaults to a 200-line budget. `--detail` disables Markdown truncation; `--max-lines N` changes the budget.
 
 `--render` compares rendered pages in addition to document content. It requires Windows PowerShell and Microsoft Word, and takes about 30 seconds per 100 pages. Render artifacts go to a temporary directory unless `--out DIR` is supplied.
 

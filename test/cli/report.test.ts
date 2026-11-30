@@ -176,3 +176,25 @@ describe('Markdown requirement and collapsed-run output', () => {
     expect(detailed).not.toContain('… 2 more lines');
 });
 });
+
+describe('Markdown table requirement links', () => {
+  test('links body hunks in other cells and rows of a table requirement', () => {
+    const tableRequirement: Hunk = {
+      ...requirement,
+      id: 'h1',
+      oldLoc: 't5:r0:c0:p0',
+      newLoc: 't5:r0:c0:p0',
+      oldEndLoc: 't5:r1:c0:p0',
+      newEndLoc: 't5:r1:c0:p0',
+      key: 'AER576_9',
+    };
+
+    const inside: Hunk = { ...bodyHunk, id: 'h2', oldLoc: 't5:r0:c1:p3', newLoc: 't5:r0:c1:p3' };
+    const cell: Hunk = { ...bodyHunk, id: 'h3', kind: 'cell', oldLoc: 't5:r0:c2', newLoc: 't5:r0:c2' };
+    const otherTable: Hunk = { ...bodyHunk, id: 'h4', oldLoc: 't6:r0:c1:p0', newLoc: 't6:r0:c1:p0' };
+    const markdown = formatDiffMarkdown({ ...result, hunks: [tableRequirement, inside, cell, otherTable] }, false, 200, undefined);
+    const line = markdown.split('\n').find((candidate) => candidate.includes('AER576_9')) ?? '';
+
+    expect(line).toContain('body hunks: h2, h3');
+  });
+});

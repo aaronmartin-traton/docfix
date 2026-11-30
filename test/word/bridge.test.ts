@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { DocxError } from '../../src/errors.ts';
-import { runWordCommand } from '../../src/word/bridge.ts';
+import { runWordCommand, WordPartialApplyError } from '../../src/word/bridge.ts';
 import type { WordProcessOutcome } from '../../src/word/bridge.ts';
 import type { WordStatus } from '../../src/word/types.ts';
 
@@ -127,7 +127,7 @@ describe('Word bridge result handling', () => {
       runner: async () => ({ exitCode: 0, stdout: JSON.stringify({ ok: true, action: 'patched', reopened: false, savedWasDirty: false }), stderr: '', timedOut: false }),
     })).rejects.toThrow('invalid action');
 
-    await expect(runWordCommand('apply', { path: 'a', operations: [], tracked: true, save: true }, {
+    await expect(runWordCommand('apply', { path: 'a', operations: [], tracked: true }, {
       runner: async () => ({ exitCode: 0, stdout: JSON.stringify({ ok: true, applied: [{ index: -1, op: 'setCell' }], revisionsAdded: 1 }), stderr: '', timedOut: false }),
     })).rejects.toThrow('invalid applied entry');
 
@@ -163,5 +163,49 @@ describe('Word bridge result handling', () => {
         timedOut: false,
       }),
     })).rejects.toThrow('invalid wasDirty');
+  });
+
+  test('apply reports its saved state and rejects a payload without it', async () => {
+    const bridge = (payload: Record<string, boolean | number | readonly { index: number; op: string }[]>) => ({
+      runner: async (): Promise<WordProcessOutcome> => ({ exitCode: 0, stdout: JSON.stringify(payload), stderr: '', timedOut: false }),
+    });
+
+    const applied = await runWordCommand('apply', { path: 'a', operations: [], tracked: true },
+      bridge({ ok: true, applied: [{ index: 0, op: 'setCell' }], revisionsAdded: 2, saved: false }));
+
+    expect(applied).toEqual({ ok: true, applied: [{ index: 0, op: 'setCell' }], revisionsAdded: 2, saved: false, timingsMs: 0 });
+
+    await expect(runWordCommand('apply', { path: 'a', operations: [], tracked: true },
+      bridge({ ok: true, applied: [], revisionsAdded: 0 }))).rejects.toThrow('invalid saved');
+  });
+
+  test('a mid-batch apply failure reports completed and failed operations and the unsaved state', async () => {
+    const payload = {
+      ok: false,
+      error: {
+        message: 'Operation 2 (setCell) failed: boom',
+        partial: {
+          completed: [{ index: 0, op: 'replaceText' }, { index: 1, op: 'insertRow', detail: 'row 4' }],
+          failed: { index: 2, op: 'setCell', message: 'boom' },
+          documentSaved: false,
+        },
+      },
+    };
+
+    const failure = await runWordCommand('apply', { path: 'a', operations: [], tracked: true }, {
+      runner: async () => ({ exitCode: 1, stdout: JSON.stringify(payload), stderr: '', timedOut: false }),
+    }).then(() => undefined, (error: DocxError) => error);
+
+    expect(failure).toBeInstanceOf(WordPartialApplyError);
+
+    if (!(failure instanceof WordPartialApplyError)) throw new Error('expected a partial apply error');
+
+    expect(failure.code).toBe('WORD_PARTIAL_APPLY');
+    expect(failure.partial.completed.map((entry) => entry.index)).toEqual([0, 1]);
+    expect(failure.partial.failed).toEqual({ index: 2, op: 'setCell', message: 'boom' });
+    expect(failure.partial.documentSaved).toBe(false);
+    expect(failure.message).toContain('Completed operations 0, 1 are still applied');
+    expect(failure.message).toContain('Word has no rollback');
+    expect(failure.message).toContain('nothing was written to disk');
   });
 });

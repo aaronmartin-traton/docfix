@@ -35,6 +35,24 @@ describe('document guard', () => {
     expect(findings).toContainEqual({ code: 'IDENTITY_MISMATCH', severity: 'error', message: 'Document identity cdmObjectId differs: A=456; B=999.' });
   });
 
+  test('fails when output drops a source identity property', () => {
+    const a = model(new Map([['objectId', '123'], ['cdmObjectId', '456']]));
+    const b = model(new Map());
+    const findings = runGuard(a, b, ae);
+
+    expect(findings).toEqual([
+      { code: 'IDENTITY_MISMATCH', severity: 'error', message: 'Document identity cdmObjectId is missing from B: A=456.' },
+      { code: 'IDENTITY_MISMATCH', severity: 'error', message: 'Document identity objectId is missing from B: A=123.' },
+    ]);
+  });
+
+  test('does not flag identity properties that only the output has', () => {
+    const a = model(new Map());
+    const b = model(new Map([['objectId', '123']]));
+
+    expect(runGuard(a, b, ae)).toEqual([]);
+  });
+
   test('warns when DOCPROPERTY results do not match B custom properties', () => {
     const fields: Field[] = [
       { loc: 'p0:f0', part: 'word/document.xml', instr: 'DOCPROPERTY "MX_STATUS" \\* MERGEFORMAT', result: 'Draft' },

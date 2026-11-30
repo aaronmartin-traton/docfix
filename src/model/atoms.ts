@@ -157,7 +157,8 @@ export class AtomBuilder {
     }
 
     const currentRun = isWordElement(element) && element.local === 'r' ? element : run;
-    const currentRevision = revision(element) ?? inheritedRevision;
+    const own = revision(element);
+    const currentRevision = own !== undefined && inheritedRevision !== undefined ? { ...own, within: inheritedRevision } : own ?? inheritedRevision;
     const value = atomText(element);
 
     if (isWordElement(element) && element.local === 'fldSimple') this.fields.simpleStart(element);

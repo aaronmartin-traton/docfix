@@ -432,8 +432,9 @@ function makeReplacement(record: ZipRecord, data: Uint8Array): OutputEntry {
 
   const checksum = crc32(data);
   const flags = record.entry.header.flags & ~DESCRIPTOR_FLAG;
-  const localHeader = record.localRecord.slice(0, record.localDataOffset);
-  const central = record.centralRecord.slice();
+  // Buffer.prototype.slice is a view, so copy explicitly; headers are patched in place below.
+  const localHeader = new Uint8Array(record.localRecord.subarray(0, record.localDataOffset));
+  const central = new Uint8Array(record.centralRecord);
   const localView = new DataView(localHeader.buffer, localHeader.byteOffset, localHeader.byteLength);
   const centralView = new DataView(central.buffer, central.byteOffset, central.byteLength);
 
@@ -501,7 +502,7 @@ function outputEntry(record: ZipRecord, changes: ReadonlyMap<string, Uint8Array 
   if (!changes.has(record.entry.name)) {
     return {
       local: record.localRecord,
-      central: record.centralRecord.slice(),
+      central: new Uint8Array(record.centralRecord),
     };
   }
 
@@ -565,7 +566,7 @@ export function writeZip(source: ZipArchive, changes: ReadonlyMap<string, Uint8A
     centralOffset += entry.central.length;
   }
 
-  const eocd = state.eocd.slice();
+  const eocd = new Uint8Array(state.eocd);
   const count = entries.length;
   const eocdView = new DataView(eocd.buffer, eocd.byteOffset, eocd.byteLength);
   eocdView.setUint16(8, count, true);

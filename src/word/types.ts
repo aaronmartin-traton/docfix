@@ -43,7 +43,25 @@ export interface WordApply {
   readonly ok: true;
   readonly applied: readonly WordAppliedOperation[];
   readonly revisionsAdded: number;
+  /** Word's own `Document.Saved` after the batch; false means the edits exist only in the live buffer. */
+  readonly saved: boolean;
   readonly timingsMs: number;
+}
+
+export interface WordFailedOperation {
+  readonly index: number;
+  readonly op: string;
+  readonly message: string;
+}
+
+/**
+ * State after a batch stopped mid-way. Word has no rollback: `completed` operations stay in the
+ * open document's live buffer, unsaved unless `documentSaved` says otherwise.
+ */
+export interface WordPartialApply {
+  readonly completed: readonly WordAppliedOperation[];
+  readonly failed: WordFailedOperation | undefined;
+  readonly documentSaved: boolean | undefined;
 }
 
 export interface WordFields {

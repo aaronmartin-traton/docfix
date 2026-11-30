@@ -5,11 +5,14 @@ import { DocxError } from '../errors.ts';
 import { buildPowerShellCommand } from '../render/command.ts';
 import { stopRecordedWordProcess } from '../render/index.ts';
 import bridgeScript from './ps/WordBridge.ps1' with { type: 'text' };
+import publishSource from './ps/PublishFiles.cs' with { type: 'text' };
 import type {
   ComOperation,
   WordAppliedOperation,
   WordApply,
+  WordFailedOperation,
   WordFields,
+  WordPartialApply,
   WordPublish,
   WordSave,
   WordSnapshot,
@@ -38,8 +41,6 @@ export interface ApplyParams {
   readonly path: string;
   readonly operations: readonly ComOperation[];
   readonly tracked: boolean;
-  readonly save: boolean;
-  readonly keepOpen?: boolean;
 }
 
 export interface FieldsParams {
@@ -79,10 +80,23 @@ const DEFAULT_TIMEOUTS: Readonly<Record<WordCommand, number>> = {
   save: 120_000,
 };
 
+interface WordFailedWire {
+  readonly index?: number;
+  readonly op?: string;
+  readonly message?: string;
+}
+
+interface WordPartialWire {
+  readonly completed?: readonly WordAppliedWire[];
+  readonly failed?: WordFailedWire | null;
+  readonly documentSaved?: boolean | null;
+}
+
 interface WordErrorPayload {
   readonly message?: string;
   readonly code?: string;
   readonly hresult?: string;
+  readonly partial?: WordPartialWire | null;
 }
 
 interface WordAppliedWire {
@@ -189,6 +203,58 @@ function appliedOperations(value: readonly WordAppliedWire[] | undefined, comman
   return result;
 }
 
+/** A batch stopped mid-way: earlier operations stay in Word's live buffer; there is no rollback. */
+export class WordPartialApplyError extends DocxError {
+  constructor(message: string, readonly partial: WordPartialApply) {
+    super('WORD_PARTIAL_APPLY', message);
+    this.name = 'WordPartialApplyError';
+  }
+}
+
+function partialApply(wire: WordWire): WordPartialApply | undefined {
+  const raw = wire.error?.partial;
+
+  if (raw === undefined || raw === null || Object.prototype.toString.call(raw) !== '[object Object]') return undefined;
+
+  let completed: readonly WordAppliedOperation[];
+  let failed: WordFailedOperation | undefined;
+
+  try {
+    completed = appliedOperations(raw.completed, 'apply');
+
+    if (raw.failed !== undefined && raw.failed !== null) {
+      failed = {
+        index: requiredInteger(raw.failed.index, 'apply', 'failed index'),
+        op: requiredString(raw.failed.op, 'apply', 'failed op'),
+        message: requiredString(raw.failed.message, 'apply', 'failed message'),
+      };
+    }
+  } catch {
+    return undefined;
+  }
+
+  const saved = raw.documentSaved;
+
+  return { completed, failed, documentSaved: saved === true || saved === false ? saved : undefined };
+}
+
+function describePartialApply(message: string, partial: WordPartialApply): string {
+  const done = partial.completed.length === 0
+    ? 'No earlier operation completed.'
+    : `Completed operations ${partial.completed.map((entry) => entry.index).join(', ')} are still applied in the open document; Word has no rollback.`;
+
+  const failed = partial.failed === undefined
+    ? ''
+    : ` Failed operation ${partial.failed.index} (${partial.failed.op}) may have left partial edits.`;
+
+  let state = " Word's saved state could not be read.";
+
+  if (partial.documentSaved === false) state = ' The document has unsaved changes and nothing was written to disk.';
+  else if (partial.documentSaved === true) state = ' Word reports no unsaved changes.';
+
+  return `${message} ${done}${failed}${state} Run word snapshot to review the live buffer, then fix it with Word Undo or close without saving.`;
+}
+
 function wordFailure(wire: WordWire, command: WordCommand, stderr: string): DocxError {
   const error = wire.error;
   let message = `Word bridge ${command} failed.`;
@@ -211,6 +277,10 @@ function wordFailure(wire: WordWire, command: WordCommand, stderr: string): Docx
   }
 
   const location = hresult === undefined ? '' : ` (${hresult})`;
+
+  const partial = command === 'apply' ? partialApply(wire) : undefined;
+
+  if (partial !== undefined) return new WordPartialApplyError(describePartialApply(`${message}${location}`, partial), partial);
 
   if (code === 'WORD_DOC_DIRTY') return new DocxError('WORD_DOC_DIRTY', `${message}${location}`);
 
@@ -298,6 +368,7 @@ function parseWordOutput(command: WordCommand, outcome: WordProcessOutcome): Wor
       ok: true,
       applied: appliedOperations(wire.applied, command),
       revisionsAdded: requiredInteger(wire.revisionsAdded, command, 'revisionsAdded'),
+      saved: requiredBoolean(wire.saved, command, 'saved'),
       timingsMs,
     };
   }
@@ -373,6 +444,7 @@ export async function runWordCommand(
 
   try {
     await writeFile(scriptPath, bridgeScript, 'utf8');
+    await writeFile(join(directory, 'PublishFiles.cs'), publishSource, 'utf8');
     await writeFile(paramsPath, JSON.stringify(params), 'utf8');
 
     let outcome: WordProcessOutcome;

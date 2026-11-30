@@ -1,23 +1,26 @@
 import type { DocModel } from '../model/types.ts';
 import type { Profile } from '../profiles/types.ts';
 import type { GuardFinding } from '../diff/types.ts';
+import { canonicalXml } from '../xml/canonical.ts';
 
 function identityFindings(a: DocModel, b: DocModel, profile: Profile): GuardFinding[] {
   const identityA = profile.identity(a);
   const identityB = profile.identity(b);
-  const keys = [...identityA.keys()].filter((key) => identityB.has(key)).sort((left, right) => left.localeCompare(right));
+  const keys = [...identityA.keys()].sort((left, right) => left.localeCompare(right));
   const result: GuardFinding[] = [];
 
   for (const key of keys) {
     const oldValue = identityA.get(key);
     const newValue = identityB.get(key);
 
-    if (oldValue === undefined || newValue === undefined || oldValue === newValue) continue;
+    if (oldValue === undefined || oldValue === newValue) continue;
 
     result.push({
       code: 'IDENTITY_MISMATCH',
       severity: 'error',
-      message: `Document identity ${key} differs: A=${oldValue}; B=${newValue}.`,
+      message: newValue === undefined
+        ? `Document identity ${key} is missing from B: A=${oldValue}.`
+        : `Document identity ${key} differs: A=${oldValue}; B=${newValue}.`,
     });
   }
 
@@ -85,7 +88,33 @@ function changedPropertyFindings(a: DocModel, b: DocModel, prefix: string, code:
   return result;
 }
 
+function customXmlContents(model: DocModel): Map<string, number> {
+  const counts = new Map<string, number>();
+
+  for (const part of model.metadata.customXmlParts) {
+    const key = canonicalXml(model.pkg.bytes(part)) ?? `sha256:${model.pkg.sha256(part)}`;
+
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  return counts;
+}
+
+/** Word renumbers customXml/itemN.xml on save, so identical item content under other names is no change. */
+function sameCustomXmlContents(a: DocModel, b: DocModel): boolean {
+  const oldCounts = customXmlContents(a);
+  const newCounts = customXmlContents(b);
+
+  if (oldCounts.size !== newCounts.size) return false;
+
+  for (const [key, count] of oldCounts) if (newCounts.get(key) !== count) return false;
+
+  return true;
+}
+
 function customXmlFindings(a: DocModel, b: DocModel): GuardFinding[] {
+  if (sameCustomXmlContents(a, b)) return [];
+
   const oldParts = new Map(a.metadata.customXmlParts.map((part) => [part.toLowerCase(), part]));
   const newParts = new Map(b.metadata.customXmlParts.map((part) => [part.toLowerCase(), part]));
   const names = [...new Set([...oldParts.keys(), ...newParts.keys()])].sort((left, right) => left.localeCompare(right));

@@ -13,8 +13,6 @@ export interface CliArgs {
   readonly command: 'diff' | 'inspect' | 'plan' | 'patch' | 'verify' | 'word' | 'help' | 'version';
   readonly wordCommand: WordCommandName | undefined;
   readonly sources: readonly string[];
-  readonly mergeRequest: string | undefined;
-  readonly pathFilter: string | undefined;
   readonly profile: ProfileChoice;
   readonly view: View;
   readonly format: OutputFormat;
@@ -35,7 +33,6 @@ export interface CliArgs {
   readonly dryRun: boolean;
   readonly wordCheck: boolean;
   readonly ifOpen: IfOpen;
-  readonly keepOpen: boolean;
 }
 
 const VALUE_FLAGS = new Set([
@@ -45,8 +42,6 @@ const VALUE_FLAGS = new Set([
   'max-lines',
   'dpi',
   'out',
-  'mr',
-  'path',
   'output',
   'hunks',
   'source',
@@ -66,7 +61,6 @@ const BOOLEAN_FLAGS = new Set([
   'tracked',
   'dry-run',
   'word-check',
-  'keep-open',
 ]);
 
 type FlagValue = string | true;
@@ -219,8 +213,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   const dpiValue = optionValue(flags, 'dpi');
   const maxLines = maxLinesValue === undefined ? 200 : parsePositiveInteger('max-lines', maxLinesValue);
   const dpi = dpiValue === undefined ? 72 : parsePositiveInteger('dpi', dpiValue);
-  const mergeRequest = optionValue(flags, 'mr');
-  const pathFilter = optionValue(flags, 'path');
   const outDir = optionValue(flags, 'out');
   const outputPath = optionValue(flags, 'output');
   const hunks = optionValue(flags, 'hunks');
@@ -233,7 +225,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   const dryRun = hasOption(flags, 'dry-run');
   const wordCheck = hasOption(flags, 'word-check');
   const ifOpen = ifOpenChoice(flags);
-  const keepOpen = hasOption(flags, 'keep-open');
   const hasRenderOption = hasOption(flags, 'dpi') || hasOption(flags, 'out');
   const wordApply = command === 'word' && wordCommand === 'apply';
   const wordPublish = command === 'word' && wordCommand === 'publish';
@@ -272,8 +263,8 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     throw new DocxError('USAGE', '--dry-run is only valid with patch or word fields.');
   }
 
-  if (wordCheck && command !== 'patch' && !wordApply && !(command === 'diff' && format === 'redline')) {
-    throw new DocxError('USAGE', '--word-check is only valid with patch, redline diff, or word apply.');
+  if (wordCheck && command !== 'patch' && !(command === 'diff' && format === 'redline')) {
+    throw new DocxError('USAGE', '--word-check is only valid with patch or redline diff.');
   }
 
   if (author !== undefined && command !== 'patch' && command !== 'verify' && !wordApply && !(command === 'diff' && format === 'redline')) {
@@ -290,11 +281,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
 
   if (hasOption(flags, 'if-open') && !wordPublish) throw new DocxError('USAGE', '--if-open is only valid with word publish.');
 
-  if (keepOpen && !wordApply) throw new DocxError('USAGE', '--keep-open is only valid with word apply.');
-
   if (strict && !wordSnapshot) throw new DocxError('USAGE', '--strict is only valid with word snapshot.');
-
-  if ((mergeRequest !== undefined || pathFilter !== undefined) && command !== 'diff') throw new DocxError('USAGE', '--mr and --path are only valid with diff.');
 
   if (strictIdentity && command !== 'diff') throw new DocxError('USAGE', '--strict-identity is only valid with diff.');
 
@@ -317,8 +304,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   const common = {
     command,
     wordCommand,
-    mergeRequest: undefined,
-    pathFilter: undefined,
     profile,
     view,
     format,
@@ -339,7 +324,6 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     dryRun,
     wordCheck,
     ifOpen,
-    keepOpen,
   };
 
   if (command === 'help' || command === 'version') return { ...common, sources: [] };
@@ -349,7 +333,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
   if (command === 'inspect') {
     if (positionals.length !== 2) throw new DocxError('USAGE', 'Usage: docxtool inspect <DOC>.');
 
-    if (mergeRequest !== undefined || pathFilter !== undefined || strictIdentity || render || outputPath !== undefined) {
+    if (strictIdentity || render || outputPath !== undefined) {
       throw new DocxError('USAGE', 'The selected option is only valid with diff.');
     }
 
@@ -380,23 +364,11 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     return { ...common, sources: [positionals[1] ?? '', positionals[2] ?? ''] };
   }
 
-  if (format === 'redline' && (outputPath === undefined || mergeRequest !== undefined || render)) {
-    throw new DocxError('USAGE', 'Redline diff requires two sources and -o OUT, and cannot use --render or --mr.');
+  if (format === 'redline' && (outputPath === undefined || render)) {
+    throw new DocxError('USAGE', 'Redline diff requires two sources and -o OUT, and cannot use --render.');
   }
 
   if (format !== 'redline' && outputPath !== undefined) throw new DocxError('USAGE', '-o is only valid with --format redline for diff.');
-
-  if (mergeRequest !== undefined) {
-    if (positionals.length !== 1) throw new DocxError('USAGE', 'Usage: docxtool diff --mr <ref> [--path P].');
-
-    if (mergeRequest.length === 0) throw new DocxError('USAGE', '--mr requires a non-empty reference.');
-
-    if (pathFilter !== undefined && pathFilter.length === 0) throw new DocxError('USAGE', '--path requires a non-empty path.');
-
-    return { ...common, sources: [], mergeRequest, pathFilter };
-  }
-
-  if (pathFilter !== undefined) throw new DocxError('USAGE', '--path requires --mr.');
 
   if (positionals.length !== 3) throw new DocxError('USAGE', 'Usage: docxtool diff <A> <B>.');
 

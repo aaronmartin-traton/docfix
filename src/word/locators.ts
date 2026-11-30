@@ -37,14 +37,16 @@ function collectPositions(blocks: readonly Block[], builder: PositionBuilder, to
 
     for (const row of block.rows) {
       for (const cell of row.cells) collectPositions(cell.blocks, builder, false);
+      // Word lists each row's end-of-row mark as its own entry in `Document.Paragraphs`.
+      builder.paragraphsSeen += 1;
     }
   }
 }
 
 /**
- * Word counts body paragraphs in document order, including paragraphs inside table cells and
- * nested tables, while `Document.Tables` holds only top-level tables. Locators number
- * paragraphs per container, so both spaces have to be rebuilt here.
+ * Word counts body paragraphs in document order, including paragraphs inside table cells, nested
+ * tables and one end-of-row mark per table row, while `Document.Tables` holds only top-level
+ * tables. Locators number paragraphs per container, so both spaces have to be rebuilt here.
  */
 function bodyPositions(model: DocModel): BodyPositions {
   const cached = positionCache.get(model);

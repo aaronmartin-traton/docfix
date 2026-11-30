@@ -1,5 +1,6 @@
 import { DocxError } from '../errors.ts';
 import { alignSequences } from '../diff/align.ts';
+import { locatorWithinRowScope, rowScope } from '../diff/scope.ts';
 import type { Block, DocModel, Row, Table } from '../model/types.ts';
 import { resolveLocator } from '../model/resolve.ts';
 import { getProfile } from '../profiles/index.ts';
@@ -459,6 +460,12 @@ function paragraphLocatorRange(loc: string): { readonly container: string; reado
 }
 
 function containsLoc(range: RequirementRange, loc: string): boolean {
+  // Table requirements span several rows (heading, body, Last Modified), so their end locator sits in
+  // a different row container than their start.
+  const rows = rowScope(range.startLoc, range.endLoc);
+
+  if (rows !== undefined && locatorWithinRowScope(rows, loc)) return true;
+
   const requirement = paragraphLocatorRange(`${range.startLoc}..${range.endLoc}`);
   const candidate = paragraphLocatorRange(loc);
 
@@ -792,7 +799,7 @@ export function compilePlan(
   const groups: OperationGroup[] = [];
   const skipped: { hunk: string; reason: string }[] = [];
 
-  for (const empty of selection.emptyRequirements) skipped.push({ hunk: empty.id, reason: 'requirement hunk contains no body hunks to compile' });
+  for (const empty of selection.emptyRequirements) skipped.push({ hunk: empty.id, reason: `${empty.key ?? 'requirement'} has no paragraph or cell changes inside it, so there is nothing to compile` });
 
   for (const hunk of selection.hunks) {
     const result = compileHunk(hunk, a, b, bRefs, aByLoc, bByLoc, blockAlignment, tableMap, rowAlignment, removed, diff);

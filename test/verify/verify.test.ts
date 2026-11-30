@@ -53,10 +53,35 @@ describe('patch verifier', () => {
     expect(report.warnings).toEqual([
       expect.objectContaining({
         check: 'requirement-tw-token',
-        message: expect.stringContaining('Last Modified TW token'),
+        message: expect.stringMatching(/still says "Last Modified in TW\d{4}"/u),
         hunk: expect.any(String),
       }),
     ]);
+  });
+
+  test('scopes a requirement spanning table rows to edits in its other columns', () => {
+    const row = (...cells: string[]) => `<w:tr>${cells.map((cell) => `<w:tc>${cell}</w:tc>`).join('')}</w:tr>`;
+    const requirement = `<w:tbl>${row(paragraph('AER576_1 Requirement title'), paragraph('Old requirement behavior'))}${row(paragraph('Last Modified in TW2545'), paragraph('Notes'))}</w:tbl>`;
+    const input = model(new Map([['word/document.xml', document(requirement)]]));
+    const result = apply(input, { op: 'setCell', loc: 't0:r0:c1', text: 'Updated requirement behavior' });
+    const output = loadModel(DocxPackage.open(result.bytes));
+    const report = verifyPatch(input, output, result.applied, true, getProfile('ae'), result.changedParts);
+
+    expect(report.violations).toEqual([]);
+    expect(report.status).toBe('PASS');
+  });
+
+  test('accepts a declared styles.xml change only for operations that copy content', () => {
+    const styles = (...ids: string[]) => `<w:styles xmlns:w="${W}">${ids.map((id) => `<w:style w:styleId="${id}"/>`).join('')}</w:styles>`;
+    const body = document(paragraph('Same.'));
+    const input = model(new Map([['word/document.xml', body], ['word/styles.xml', styles('A')]]));
+    const output = model(new Map([['word/document.xml', body], ['word/styles.xml', styles('A', 'B')]]));
+    const copy: AppliedOp[] = [{ index: 0, op: { op: 'copyBlocks', from: 'p0', after: 'p0' }, touched: ['p0'] }];
+    const replace: AppliedOp[] = [{ index: 0, op: { op: 'replaceText', loc: 'p0', text: 'Same.' }, touched: ['p0'] }];
+
+    expect(verifyPatch(input, output, copy, false, profile, ['word/document.xml', 'word/styles.xml']).violations).toEqual([]);
+    expect(verifyPatch(input, output, replace, false, profile, ['word/document.xml', 'word/styles.xml']).status).toBe('FAIL');
+    expect(verifyPatch(input, output, copy, false, profile, ['word/document.xml']).status).toBe('FAIL');
   });
 
   test('fails a hand-crafted change outside every applied locator', () => {
@@ -108,6 +133,24 @@ describe('patch verifier', () => {
     expect(report.status).toBe('FAIL');
     expect(report.violations.some((violation) => violation.check === 'guard' && violation.message.includes('METADATA_CHANGED'))).toBe(true);
     expect(report.violations.some((violation) => violation.check === 'guard' && violation.message.includes('CUSTOMXML_CHANGED'))).toBe(true);
+  });
+
+  test('fails verification when AE identity properties are removed', () => {
+    const base = model(new Map([['word/document.xml', document(paragraph('Same.'))]]));
+
+    const input: DocModel = {
+      ...base,
+      metadata: { ...base.metadata, custom: new Map([['objectId', '123'], ['cdmObjectId', '456']]) },
+    };
+
+    const output: DocModel = { ...base, metadata: { ...base.metadata, custom: new Map() } };
+    const report = verifyPatch(input, output, [], false, getProfile('ae'));
+
+    expect(report.status).toBe('FAIL');
+    expect(report.violations.filter((violation) => violation.check === 'guard').map((violation) => violation.message)).toEqual([
+      'IDENTITY_MISMATCH: Document identity cdmObjectId is missing from B: A=456.',
+      'IDENTITY_MISMATCH: Document identity objectId is missing from B: A=123.',
+    ]);
   });
 
   test('fails when an unmodeled XML package part does not parse', () => {

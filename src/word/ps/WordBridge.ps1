@@ -13,17 +13,6 @@ param(
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $ErrorActionPreference = 'Stop'
 
-Add-Type -AssemblyName System.IO.Compression | Out-Null
-Add-Type -AssemblyName System.IO.Compression.FileSystem | Out-Null
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class DocxWordWindow {
-    [DllImport("user32.dll")]
-    public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
-}
-'@ | Out-Null
-
 $script:stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $script:app = $null
 $script:ownedWord = $false
@@ -37,7 +26,7 @@ $script:alertsCaptured = $false
 $script:automationCaptured = $false
 $script:errorCode = $null
 $script:lastComHresult = $null
-$script:keepOpen = $false
+$script:partialApply = $null
 $script:failed = $false
 $script:rpcRejections = 0
 $script:cleanupFailures = [System.Collections.Generic.List[string]]::new()
@@ -164,10 +153,29 @@ function Get-PropertyOrNull {
 
 function Get-WordProcessIdForApplication {
     param($Application)
+    $processes = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue)
+    if ($processes.Count -eq 0) {
+        return 0
+    }
+    # One WINWORD process is the common case and needs no window lookup (Application.Hwnd and the
+    # P/Invoke compile together cost seconds on every command).
+    if ($processes.Count -eq 1) {
+        return [int]$processes[0].Id
+    }
     $candidate = 0
     try {
         $handle = [long]$Application.Hwnd
         if ($handle -ne 0) {
+            if (-not ('DocxWordWindow' -as [type])) {
+                Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class DocxWordWindow {
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+}
+'@ | Out-Null
+            }
             $windowProcessId = [uint32]0
             [void][DocxWordWindow]::GetWindowThreadProcessId([IntPtr]$handle, [ref]$windowProcessId)
             $candidate = [int]$windowProcessId
@@ -176,12 +184,8 @@ function Get-WordProcessIdForApplication {
     catch {
         $candidate = 0
     }
-    $processes = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue)
     if ($candidate -gt 0 -and @($processes | Where-Object { $_.Id -eq $candidate }).Count -gt 0) {
         return $candidate
-    }
-    if ($processes.Count -eq 1) {
-        return [int]$processes[0].Id
     }
     return 0
 }
@@ -325,9 +329,6 @@ function Close-OpenedDocument {
     if ($null -eq $script:openedDocument) {
         return
     }
-    if ($script:keepOpen -and -not $Force) {
-        return
-    }
     $document = $script:openedDocument
     $script:openedDocument = $null
     try {
@@ -361,6 +362,21 @@ function Restore-WordState {
     }
 }
 
+function Get-OwnedWordProcess {
+    if ($script:wordProcessId -le 0) {
+        return $null
+    }
+    $process = Get-Process -Id $script:wordProcessId -ErrorAction SilentlyContinue
+    if ($null -eq $process -or $process.ProcessName -ne 'WINWORD') {
+        return $null
+    }
+    # A reused PID belongs to someone else; only the process recorded at start is owned.
+    if ($script:wordStartTicks -ne 0 -and $process.StartTime.ToUniversalTime().Ticks -ne $script:wordStartTicks) {
+        return $null
+    }
+    return $process
+}
+
 function Close-WordApplication {
     if ($null -eq $script:app) {
         return
@@ -376,22 +392,19 @@ function Close-WordApplication {
             Add-CleanupFailure ("Could not quit Word: {0}" -f $_.Exception.Message)
         }
         for ($wait = 0; $wait -lt 50; $wait++) {
-            if (@(Get-WinwordProcessIds | Where-Object { $script:preexistingWordPids -notcontains $_ }).Count -eq 0) {
+            if ($null -eq (Get-OwnedWordProcess)) {
                 break
             }
             Start-Sleep -Milliseconds 100
         }
-        # Word can start a sibling WINWORD process for the automation instance, so stop every
-        # process that appeared during this command; the pre-existing list keeps user instances safe.
-        foreach ($createdId in @(Get-WinwordProcessIds | Where-Object { $script:preexistingWordPids -notcontains $_ })) {
-            $created = Get-Process -Id $createdId -ErrorAction SilentlyContinue
-            if ($null -eq $created -or $created.ProcessName -ne 'WINWORD') {
-                continue
-            }
-            Stop-Process -Id $createdId -Force -ErrorAction SilentlyContinue
+        # Only the automation process recorded for this invocation is stopped. Other WINWORD
+        # processes, including ones the user starts while this command runs, are never touched.
+        $owned = Get-OwnedWordProcess
+        if ($null -ne $owned) {
+            Stop-Process -Id $owned.Id -Force -ErrorAction SilentlyContinue
             Start-Sleep -Milliseconds 200
-            if ($null -ne (Get-Process -Id $createdId -ErrorAction SilentlyContinue)) {
-                Add-CleanupFailure ("Could not stop WINWORD process {0} started by this command." -f $createdId)
+            if ($null -ne (Get-OwnedWordProcess)) {
+                Add-CleanupFailure ("Could not stop WINWORD process {0} started by this command." -f $owned.Id)
             }
         }
     }
@@ -399,32 +412,38 @@ function Close-WordApplication {
     $script:app = $null
 }
 
-function Replace-FileAtomically {
+function Replace-FileSafely {
     param(
         [string]$TargetPath,
-        [string]$SourcePath
+        [string]$SourcePath,
+        [string]$ExpectedHash
     )
-    $directory = [IO.Path]::GetDirectoryName($TargetPath)
-    $temporaryPath = Join-Path $directory ('.{0}.{1}.tmp' -f [IO.Path]::GetFileName($TargetPath), [Guid]::NewGuid().ToString('N'))
-    try {
-        [IO.File]::Copy($SourcePath, $temporaryPath, $true)
-        for ($attempt = 1; $attempt -le 5; $attempt++) {
-            try {
-                [IO.File]::Replace($temporaryPath, $TargetPath, [NullString]::Value)
-                return
-            }
-            catch {
-                if ($attempt -lt 5 -and $_.Exception -is [IO.IOException]) {
-                    Start-Sleep -Milliseconds (100 * $attempt)
-                    continue
-                }
-                throw
-            }
-        }
+    if ($ExpectedHash -and $ExpectedHash -notmatch '^[a-fA-F0-9]{64}$') {
+        Throw-WordError 'Invalid expected document hash.'
     }
-    finally {
-        if ([IO.File]::Exists($temporaryPath)) {
-            try { [IO.File]::Delete($temporaryPath) } catch { }
+    if (-not ('DocxPublishFiles' -as [type])) {
+        Add-Type -Path (Join-Path $PSScriptRoot 'PublishFiles.cs') | Out-Null
+    }
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        $files = $null
+        try {
+            $files = [DocxPublishFiles]::new($TargetPath, $SourcePath, $ExpectedHash)
+            $files.Commit()
+            return
+        }
+        catch {
+            $failure = $_.Exception.GetBaseException()
+            if ($failure -is [DocxPublishConflictException]) {
+                Throw-WordError $failure.Message 'WORD_DOC_DIRTY'
+            }
+            if ($attempt -lt 5 -and $failure -is [IO.IOException]) {
+                Start-Sleep -Milliseconds (100 * $attempt)
+                continue
+            }
+            throw
+        }
+        finally {
+            if ($null -ne $files) { $files.Dispose() }
         }
     }
 }
@@ -558,6 +577,7 @@ function ConvertTo-FlatOpcPackage {
         [void][IO.Directory]::CreateDirectory($outDirectory)
     }
     $temporaryPath = Join-Path $outDirectory ('.{0}.{1}.tmp' -f [IO.Path]::GetFileName($OutPath), [Guid]::NewGuid().ToString('N'))
+    Add-Type -AssemblyName System.IO.Compression | Out-Null
     try {
         $fileStream = [IO.File]::Open($temporaryPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         try {
@@ -643,37 +663,57 @@ function Get-Occurrence {
     return $occurrence
 }
 
-function Get-OperationRange {
-    param(
-        $Document,
-        $Operation,
-        [bool]$ExcludeEndMarker
-    )
+# Resolve collection indices only while the document still matches the input model. Keep the
+# native Paragraph, Row, Cell and Comment objects, not a Range whose boundary can expand.
+function Resolve-OperationTarget {
+    param($Document, $Operation)
     $paragraphIndex = Get-OperationHint $Operation 'paragraphIndex'
+    $rowIndex = Get-OperationHint $Operation 'rowIndex'
+    $before = $false
+    if ($Operation.op -eq 'insertParagraphs') {
+        $paragraphIndex = Get-OperationHint $Operation 'beforeParagraphIndex'
+        $before = $null -ne $paragraphIndex
+        if (-not $before) { $paragraphIndex = Get-OperationHint $Operation 'afterParagraphIndex' }
+    }
+    if ($Operation.op -eq 'insertRow') {
+        $rowIndex = Get-OperationHint $Operation 'beforeRowIndex'
+        $before = $null -ne $rowIndex
+        if (-not $before) { $rowIndex = Get-OperationHint $Operation 'afterRowIndex' }
+    }
     if ($null -ne $paragraphIndex) {
-        $paragraphRange = Invoke-WordCall 'paragraph range' { $Document.Paragraphs.Item([int]$paragraphIndex + 1).Range }
-        $range = Invoke-WordCall 'paragraph range duplicate' { $paragraphRange.Duplicate }
-        if ($ExcludeEndMarker) {
-            Invoke-WordCall 'paragraph range trim' { $range.End = $range.End - 1; $true } | Out-Null
-        }
-        return ,$range
+        $paragraph = Invoke-WordCall 'bind paragraph' { $Document.Paragraphs.Item([int]$paragraphIndex + 1) }
+        return @{ anchor = $paragraph; index = [int]$paragraphIndex; before = $before; kind = 'paragraph' }
     }
 
     $tableIndex = Get-OperationHint $Operation 'tableIndex'
-    $rowIndex = Get-OperationHint $Operation 'rowIndex'
-    $cellIndex = Get-OperationHint $Operation 'cellIndex'
-    if ($null -ne $tableIndex -and $null -ne $rowIndex -and $null -ne $cellIndex) {
-        $table = Invoke-WordCall 'table item' { $Document.Tables.Item([int]$tableIndex + 1) }
-        $cell = Invoke-WordCall 'cell item' { $table.Rows.Item([int]$rowIndex + 1).Cells.Item([int]$cellIndex + 1) }
-        $range = Invoke-WordCall 'cell range duplicate' { $cell.Range.Duplicate }
-        if ($ExcludeEndMarker) {
-            Invoke-WordCall 'cell range trim' { $range.End = $range.End - 1; $true } | Out-Null
+    if ($null -ne $tableIndex -and $null -ne $rowIndex) {
+        $table = Invoke-WordCall 'bind table' { $Document.Tables.Item([int]$tableIndex + 1) }
+        $row = Invoke-WordCall 'bind row' { $table.Rows.Item([int]$rowIndex + 1) }
+        $cellIndex = Get-OperationHint $Operation 'cellIndex'
+        if ($null -ne $cellIndex) {
+            $cell = Invoke-WordCall 'bind cell' { $row.Cells.Item([int]$cellIndex + 1) }
+            return @{ anchor = $cell; kind = 'cell' }
         }
-        return ,$range
+        return @{ anchor = $row; table = $table; index = [int]$rowIndex; before = $before; kind = 'row' }
     }
 
-    $contentRange = Invoke-WordCall 'document content' { $Document.Content.Duplicate }
-    return ,$contentRange
+    $commentIndex = Get-OperationHint $Operation 'commentId'
+    if ($null -ne $commentIndex) {
+        $comment = Invoke-WordCall 'bind comment' { $Document.Comments.Item([int]$commentIndex + 1) }
+        return @{ anchor = $comment; index = [int]$commentIndex; kind = 'comment' }
+    }
+
+    Throw-WordError ("{0} does not identify a live Word target." -f $Operation.op) 'WORD_OP_FAILED'
+}
+
+function Get-OperationRange {
+    param($Target, [bool]$ExcludeEndMarker)
+    $anchor = $Target.anchor
+    $range = Invoke-WordCall 'target range' { $anchor.Range.Duplicate }
+    if ($ExcludeEndMarker) {
+        Invoke-WordCall 'target range trim' { $range.End = $range.End - 1; $true } | Out-Null
+    }
+    return ,$range
 }
 
 function Get-FindRange {
@@ -710,28 +750,19 @@ function Get-FindRange {
 }
 
 function Invoke-ReplaceTextOperation {
-    param(
-        $Document,
-        $Operation
-    )
+    param($Operation, $Target)
     if ($null -eq (Get-PropertyOrNull $Operation 'text')) {
         Throw-WordError 'replaceText requires text.' 'WORD_OP_FAILED'
     }
     $text = [string]$Operation.text
     $findText = [string](Get-PropertyOrNull $Operation 'find')
-    $hasCellHint = ($null -ne (Get-OperationHint $Operation 'cellIndex'))
-    $hasParagraphHint = ($null -ne (Get-OperationHint $Operation 'paragraphIndex'))
+    $range = Get-OperationRange $Target ([string]::IsNullOrEmpty($findText))
 
     if ([string]::IsNullOrEmpty($findText)) {
-        if (-not $hasCellHint -and -not $hasParagraphHint) {
-            Throw-WordError 'replaceText requires find or a paragraph/cell locator hint.' 'WORD_OP_FAILED'
-        }
-        $range = Get-OperationRange $Document $Operation $true
-        $detail = if ($hasCellHint) { 'cell locator' } else { 'paragraph locator' }
+        $detail = "$($Target.kind) locator"
     }
     else {
-        $baseRange = Get-OperationRange $Document $Operation $false
-        $range = Get-FindRange $baseRange $findText (Get-Occurrence $Operation)
+        $range = Get-FindRange $range $findText (Get-Occurrence $Operation)
         $detail = "find '$findText'"
     }
     Invoke-WordCall 'replace text' { $range.Text = $text; $true } | Out-Null
@@ -739,49 +770,14 @@ function Invoke-ReplaceTextOperation {
 }
 
 function Invoke-SetCellOperation {
-    param(
-        $Document,
-        $Operation
-    )
-    $tableIndex = Get-OperationHint $Operation 'tableIndex'
-    $rowIndex = Get-OperationHint $Operation 'rowIndex'
-    $cellIndex = Get-OperationHint $Operation 'cellIndex'
-    if ($null -eq $tableIndex -or $null -eq $rowIndex -or $null -eq $cellIndex) {
-        Throw-WordError 'setCell requires tableIndex, rowIndex and cellIndex hints.' 'WORD_OP_FAILED'
-    }
-    $table = Invoke-WordCall 'table item' { $Document.Tables.Item([int]$tableIndex + 1) }
-    $cell = Invoke-WordCall 'cell item' { $table.Rows.Item([int]$rowIndex + 1).Cells.Item([int]$cellIndex + 1) }
-    $range = Invoke-WordCall 'cell range duplicate' { $cell.Range.Duplicate }
-    Invoke-WordCall 'cell range trim' { $range.End = $range.End - 1; $true } | Out-Null
+    param($Operation, $Target)
+    $range = Get-OperationRange $Target $true
     Invoke-WordCall 'set cell text' { $range.Text = [string]$Operation.text; $true } | Out-Null
-    return ('table {0} row {1} cell {2}' -f [int]$tableIndex, [int]$rowIndex, [int]$cellIndex)
+    return ('table {0} row {1} cell {2}' -f $Operation.tableIndex, $Operation.rowIndex, $Operation.cellIndex)
 }
 
 function Invoke-InsertRowOperation {
-    param(
-        $Document,
-        $Operation
-    )
-    $tableIndex = Get-OperationHint $Operation 'tableIndex'
-    if ($null -eq $tableIndex) {
-        Throw-WordError 'insertRow requires a tableIndex hint.' 'WORD_OP_FAILED'
-    }
-    $afterIndex = Get-OperationHint $Operation 'afterRowIndex'
-    $beforeIndex = Get-OperationHint $Operation 'beforeRowIndex'
-    if ($null -eq $afterIndex -and $null -eq $beforeIndex) {
-        $singleIndex = Get-OperationHint $Operation 'rowIndex'
-        if ($null -ne $singleIndex) {
-            if ($null -ne (Get-PropertyOrNull $Operation 'after')) {
-                $afterIndex = $singleIndex
-            }
-            elseif ($null -ne (Get-PropertyOrNull $Operation 'before')) {
-                $beforeIndex = $singleIndex
-            }
-        }
-    }
-    if ($null -eq $afterIndex -and $null -eq $beforeIndex) {
-        Throw-WordError 'insertRow requires an afterRowIndex or beforeRowIndex hint.' 'WORD_OP_FAILED'
-    }
+    param($Operation, $Target)
 
     $cells = @()
     $cellTexts = Get-PropertyOrNull $Operation 'cells'
@@ -789,30 +785,22 @@ function Invoke-InsertRowOperation {
         $cells = @($cellTexts)
     }
 
-    $table = Invoke-WordCall 'table item' { $Document.Tables.Item([int]$tableIndex + 1) }
-    $rowCount = [int](Invoke-WordCall 'table row count' { [int]$table.Rows.Count })
-    $newRow = $null
-    if ($null -ne $beforeIndex) {
-        $target = [int]$beforeIndex
-        if ($target -lt 0 -or $target -ge $rowCount) {
-            Throw-WordError ("insertRow before index {0} is outside a table with {1} rows." -f $target, $rowCount) 'WORD_OP_FAILED'
-        }
-        $newRow = Invoke-WordCall 'table rows add before' { $table.Rows.Add($table.Rows.Item($target + 1)) }
-        $detail = ('table {0} before row {1}' -f [int]$tableIndex, $target)
+    $table = $Target.table
+    $anchor = $Target.anchor
+    if ($Target.before) {
+        $newRow = Invoke-WordCall 'table rows add before' { $table.Rows.Add($anchor) }
+        $detail = ('table {0} before row {1}' -f $Operation.tableIndex, $Target.index)
     }
     else {
-        $target = [int]$afterIndex
-        if ($target -lt 0 -or $target -ge $rowCount) {
-            Throw-WordError ("insertRow after index {0} is outside a table with {1} rows." -f $target, $rowCount) 'WORD_OP_FAILED'
-        }
-        if ($target -eq ($rowCount - 1)) {
+        $anchorIndex = [int](Invoke-WordCall 'anchor row index' { $anchor.Index })
+        $rowCount = [int](Invoke-WordCall 'table row count' { $table.Rows.Count })
+        if ($anchorIndex -eq $rowCount) {
             $newRow = Invoke-WordCall 'table rows add at end' { $table.Rows.Add() }
-            $detail = ('table {0} after row {1} (appended)' -f [int]$tableIndex, $target)
         }
         else {
-            $newRow = Invoke-WordCall 'table rows add after' { $table.Rows.Add($table.Rows.Item($target + 2)) }
-            $detail = ('table {0} after row {1}' -f [int]$tableIndex, $target)
+            $newRow = Invoke-WordCall 'table rows add after' { $table.Rows.Add($table.Rows.Item($anchorIndex + 1)) }
         }
+        $detail = ('table {0} after row {1}' -f $Operation.tableIndex, $Target.index)
     }
 
     $cellCount = [int](Invoke-WordCall 'row cell count' { [int]$newRow.Cells.Count })
@@ -829,26 +817,14 @@ function Invoke-InsertRowOperation {
 }
 
 function Invoke-DeleteRowOperation {
-    param(
-        $Document,
-        $Operation
-    )
-    $tableIndex = Get-OperationHint $Operation 'tableIndex'
-    $rowIndex = Get-OperationHint $Operation 'rowIndex'
-    if ($null -eq $tableIndex -or $null -eq $rowIndex) {
-        Throw-WordError 'deleteRow requires tableIndex and rowIndex hints.' 'WORD_OP_FAILED'
-    }
-    $table = Invoke-WordCall 'table item' { $Document.Tables.Item([int]$tableIndex + 1) }
-    $row = Invoke-WordCall 'table row item' { $table.Rows.Item([int]$rowIndex + 1) }
+    param($Operation, $Target)
+    $row = $Target.anchor
     Invoke-WordCall 'table row delete' { $row.Delete(); $true } | Out-Null
-    return ('table {0} row {1}' -f [int]$tableIndex, [int]$rowIndex)
+    return ('table {0} row {1}' -f $Operation.tableIndex, $Target.index)
 }
 
 function Invoke-InsertParagraphsOperation {
-    param(
-        $Document,
-        $Operation
-    )
+    param($Operation, $Target)
     $paragraphs = @()
     $paragraphTexts = Get-PropertyOrNull $Operation 'paragraphs'
     if ($null -ne $paragraphTexts) {
@@ -857,50 +833,28 @@ function Invoke-InsertParagraphsOperation {
     if ($paragraphs.Count -eq 0) {
         return 'no paragraphs requested'
     }
-    $afterIndex = Get-OperationHint $Operation 'afterParagraphIndex'
-    $beforeIndex = Get-OperationHint $Operation 'beforeParagraphIndex'
-    $paragraphCount = [int](Invoke-WordCall 'paragraph count' { [int]$Document.Paragraphs.Count })
-
-    if ($null -ne $beforeIndex) {
-        $target = [int]$beforeIndex
-        if ($target -lt 0 -or $target -ge $paragraphCount) {
-            Throw-WordError ("insertParagraphs before index {0} is outside a document with {1} paragraphs." -f $target, $paragraphCount) 'WORD_OP_FAILED'
-        }
-        for ($textIndex = $paragraphs.Count - 1; $textIndex -ge 0; $textIndex--) {
-            $range = Invoke-WordCall 'paragraph range before' { $Document.Paragraphs.Item($target + 1).Range }
+    $anchor = $Target.anchor
+    foreach ($text in $paragraphs) {
+        $range = Invoke-WordCall 'anchor paragraph range' { $anchor.Range }
+        if ($Target.before) {
             Invoke-WordCall 'insert paragraph before' { $range.InsertParagraphBefore(); $true } | Out-Null
-            $newRange = Invoke-WordCall 'new paragraph range' { $Document.Paragraphs.Item($target + 1).Range.Duplicate }
-            Invoke-WordCall 'new paragraph trim' { $newRange.End = $newRange.End - 1; $true } | Out-Null
-            Invoke-WordCall 'new paragraph text' { $newRange.Text = [string]$paragraphs[$textIndex]; $true } | Out-Null
+            $inserted = Invoke-WordCall 'inserted paragraph' { $anchor.Previous(1) }
         }
-        return ('{0} paragraphs before paragraph {1}' -f $paragraphs.Count, $target)
+        else {
+            Invoke-WordCall 'insert paragraph after' { $range.InsertParagraphAfter(); $true } | Out-Null
+            $inserted = Invoke-WordCall 'inserted paragraph' { $anchor.Next(1) }
+            $anchor = $inserted
+        }
+        $newRange = Get-OperationRange @{ anchor = $inserted } $true
+        Invoke-WordCall 'new paragraph text' { $newRange.Text = [string]$text; $true } | Out-Null
     }
-
-    if ($null -eq $afterIndex) {
-        Throw-WordError 'insertParagraphs requires an afterParagraphIndex or beforeParagraphIndex hint.' 'WORD_OP_FAILED'
-    }
-    $target = [int]$afterIndex
-    if ($target -lt 0 -or $target -ge $paragraphCount) {
-        Throw-WordError ("insertParagraphs after index {0} is outside a document with {1} paragraphs." -f $target, $paragraphCount) 'WORD_OP_FAILED'
-    }
-    $currentIndex = $target
-    for ($textIndex = 0; $textIndex -lt $paragraphs.Count; $textIndex++) {
-        $range = Invoke-WordCall 'paragraph range after' { $Document.Paragraphs.Item($currentIndex + 1).Range }
-        Invoke-WordCall 'insert paragraph after' { $range.InsertParagraphAfter(); $true } | Out-Null
-        $currentIndex++
-        $newRange = Invoke-WordCall 'new paragraph range' { $Document.Paragraphs.Item($currentIndex + 1).Range.Duplicate }
-        Invoke-WordCall 'new paragraph trim' { $newRange.End = $newRange.End - 1; $true } | Out-Null
-        Invoke-WordCall 'new paragraph text' { $newRange.Text = [string]$paragraphs[$textIndex]; $true } | Out-Null
-    }
-    return ('{0} paragraphs after paragraph {1}' -f $paragraphs.Count, $target)
+    $side = if ($Target.before) { 'before' } else { 'after' }
+    return ('{0} paragraphs {1} paragraph {2}' -f $paragraphs.Count, $side, $Target.index)
 }
 
 function Invoke-AddCommentOperation {
-    param(
-        $Document,
-        $Operation
-    )
-    $baseRange = Get-OperationRange $Document $Operation $false
+    param($Document, $Operation, $Target)
+    $baseRange = Get-OperationRange $Target $false
     $findText = [string](Get-PropertyOrNull $Operation 'find')
     if ([string]::IsNullOrEmpty($findText)) {
         $range = $baseRange
@@ -925,58 +879,33 @@ function Invoke-AddCommentOperation {
     return ('{0}; comment index {1} of {2}' -f $detail, $commentIndex, $commentCount)
 }
 
-function Get-CommentByHint {
-    param(
-        $Document,
-        $Operation
-    )
-    $commentIndex = Get-OperationHint $Operation 'commentId'
-    if ($null -eq $commentIndex) {
-        Throw-WordError ("{0} requires a commentId hint." -f $Operation.op) 'WORD_OP_FAILED'
-    }
-    $comment = Invoke-WordCall 'comment item' { $Document.Comments.Item([int]$commentIndex + 1) }
-    return ,$comment
-}
-
 function Invoke-ReplyCommentOperation {
-    param(
-        $Document,
-        $Operation
-    )
-    $comment = Get-CommentByHint $Document $Operation
+    param($Operation, $Target)
+    $comment = $Target.anchor
     $reply = Invoke-WordCall 'comment reply add' { $comment.Replies.Add($comment.Scope, [string]$Operation.text) }
     $replyCount = [int](Invoke-WordCall 'comment reply count' { [int]$comment.Replies.Count })
-    $commentIndex = [int](Get-OperationHint $Operation 'commentId')
-    return ('comment {0}; replies {1}' -f $commentIndex, $replyCount)
+    return ('comment {0}; replies {1}' -f $Target.index, $replyCount)
 }
 
 function Invoke-CommentStateOperation {
-    param(
-        $Document,
-        $Operation,
-        [bool]$Done
-    )
-    $comment = Get-CommentByHint $Document $Operation
+    param($Target, [bool]$Done)
+    $comment = $Target.anchor
     Invoke-WordCall 'comment done set' { $comment.Done = $Done; $true } | Out-Null
-    $commentIndex = [int](Get-OperationHint $Operation 'commentId')
-    return ('comment {0}; done {1}' -f $commentIndex, $Done.ToString().ToLowerInvariant())
+    return ('comment {0}; done {1}' -f $Target.index, $Done.ToString().ToLowerInvariant())
 }
 
 function Invoke-DeleteCommentOperation {
-    param(
-        $Document,
-        $Operation
-    )
-    $comment = Get-CommentByHint $Document $Operation
+    param($Target)
+    $comment = $Target.anchor
     Invoke-WordCall 'comment delete' { $comment.Delete(); $true } | Out-Null
-    $commentIndex = [int](Get-OperationHint $Operation 'commentId')
-    return ('comment {0}' -f $commentIndex)
+    return ('comment {0}' -f $Target.index)
 }
 
 function Invoke-ComOperation {
     param(
         $Document,
         $Operation,
+        $Target,
         [int]$Index
     )
     $operationName = [string](Get-PropertyOrNull $Operation 'op')
@@ -984,16 +913,16 @@ function Invoke-ComOperation {
         Throw-WordError ("Operation {0} has no op name." -f $Index) 'WORD_OP_FAILED'
     }
     switch ($operationName) {
-        'replaceText' { return Invoke-ReplaceTextOperation $Document $Operation }
-        'setCell' { return Invoke-SetCellOperation $Document $Operation }
-        'insertRow' { return Invoke-InsertRowOperation $Document $Operation }
-        'deleteRow' { return Invoke-DeleteRowOperation $Document $Operation }
-        'insertParagraphs' { return Invoke-InsertParagraphsOperation $Document $Operation }
-        'addComment' { return Invoke-AddCommentOperation $Document $Operation }
-        'replyComment' { return Invoke-ReplyCommentOperation $Document $Operation }
-        'resolveComment' { return Invoke-CommentStateOperation $Document $Operation $true }
-        'reopenComment' { return Invoke-CommentStateOperation $Document $Operation $false }
-        'deleteComment' { return Invoke-DeleteCommentOperation $Document $Operation }
+        'replaceText' { return Invoke-ReplaceTextOperation $Operation $Target }
+        'setCell' { return Invoke-SetCellOperation $Operation $Target }
+        'insertRow' { return Invoke-InsertRowOperation $Operation $Target }
+        'deleteRow' { return Invoke-DeleteRowOperation $Operation $Target }
+        'insertParagraphs' { return Invoke-InsertParagraphsOperation $Operation $Target }
+        'addComment' { return Invoke-AddCommentOperation $Document $Operation $Target }
+        'replyComment' { return Invoke-ReplyCommentOperation $Operation $Target }
+        'resolveComment' { return Invoke-CommentStateOperation $Target $true }
+        'reopenComment' { return Invoke-CommentStateOperation $Target $false }
+        'deleteComment' { return Invoke-DeleteCommentOperation $Target }
         default {
             Throw-WordError ("Unsupported COM operation '{0}' at index {1}. Supported operations: replaceText, setCell, insertRow, deleteRow, insertParagraphs, addComment, replyComment, resolveComment, reopenComment, deleteComment." -f $operationName, $Index) 'WORD_OP_FAILED'
         }
@@ -1050,12 +979,69 @@ function Assert-OriginalDocument {
     param([string]$Path, [string]$ExpectedHash)
     if ([string]::IsNullOrEmpty($ExpectedHash)) { return }
     if ($ExpectedHash -notmatch '^[a-fA-F0-9]{64}$') { Throw-WordError 'Invalid expected document hash.' }
-    $stream = [IO.File]::OpenRead($Path)
+    # Word may hold a write handle here; the authoritative check is locked after close.
+    $stream = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
     $hash = [Security.Cryptography.SHA256]::Create()
     try { $actual = ([BitConverter]::ToString($hash.ComputeHash($stream))).Replace('-', '') }
     finally { $hash.Dispose(); $stream.Dispose() }
     if ($actual -ine $ExpectedHash) {
         Throw-WordError 'The document changed after verification; refusing to replace it.' 'WORD_DOC_DIRTY'
+    }
+}
+
+function Invoke-PublishOpenDocument {
+    param(
+        $Application,
+        $Document,
+        [string]$DocumentPath,
+        [string]$PatchedPath,
+        [string]$IfOpen,
+        [string]$ExpectedHash
+    )
+    Initialize-WordState
+    $savedWasDirty = $false
+    $dirty = -not [bool](Invoke-WordCall 'document saved' { [bool]$document.Saved })
+    if ($dirty) {
+        if ($ifOpen -eq 'fail') {
+            Throw-WordError 'The document has unsaved changes; refusing to replace it.' 'WORD_DOC_DIRTY'
+        }
+        $savedWasDirty = $true
+        Invoke-WordCall 'document save' { $document.Save(); $true } | Out-Null
+    }
+    Assert-OriginalDocument $documentPath $expectedHash
+    # Save at the close itself: edits arriving after the checks must never be discarded.
+    Invoke-WordCall 'document close' { $document.Close(-1); $true } | Out-Null
+    $document = $null
+    Replace-FileSafely $documentPath $patchedPath $expectedHash
+    $reopened = $false
+    try {
+        Invoke-WordCall 'documents reopen' { $application.Documents.Open($documentPath, $false, $false, $false) } | Out-Null
+        $reopened = $true
+    }
+    catch {
+        # Word can exit when its last document closes; the replaced file is already correct, so
+        # start a fresh instance and leave the document open there for the caller.
+        Add-CleanupFailure ("Could not reopen in the running Word instance: {0}" -f $_.Exception.Message)
+    }
+    if (-not $reopened) {
+        try {
+            $fresh = New-Object -ComObject Word.Application
+            $fresh.Visible = $true
+            $fresh.DisplayAlerts = 0
+            $fresh.Documents.Open($documentPath, $false, $false, $false) | Out-Null
+            $reopened = $true
+            $script:app = $fresh
+            $script:ownedWord = $false
+        }
+        catch {
+            Throw-WordError ("The file was replaced, but Word could not reopen it: {0}" -f $_.Exception.Message) 'WORD_FAILED'
+        }
+    }
+    return [ordered]@{
+        ok            = $true
+        action        = 'saved-closed-replaced-reopened'
+        reopened      = $reopened
+        savedWasDirty = $savedWasDirty
     }
 }
 
@@ -1092,8 +1078,7 @@ function Invoke-PublishCommand {
     }
 
     if ($null -eq $document) {
-        Assert-OriginalDocument $documentPath $expectedHash
-        Replace-FileAtomically $documentPath $patchedPath
+        Replace-FileSafely $documentPath $patchedPath $expectedHash
         return [ordered]@{
             ok            = $true
             action        = 'replaced'
@@ -1101,51 +1086,8 @@ function Invoke-PublishCommand {
             savedWasDirty = $false
         }
     }
+    return Invoke-PublishOpenDocument $application $document $documentPath $patchedPath $ifOpen $expectedHash
 
-    Initialize-WordState
-    $savedWasDirty = $false
-    $dirty = -not [bool](Invoke-WordCall 'document saved' { [bool]$document.Saved })
-    if ($dirty) {
-        if ($ifOpen -eq 'fail') {
-            Throw-WordError 'The document has unsaved changes; refusing to replace it.' 'WORD_DOC_DIRTY'
-        }
-        $savedWasDirty = $true
-        Invoke-WordCall 'document save' { $document.Save(); $true } | Out-Null
-    }
-    Assert-OriginalDocument $documentPath $expectedHash
-    Invoke-WordCall 'document close' { $document.Close(0); $true } | Out-Null
-    $document = $null
-    Replace-FileAtomically $documentPath $patchedPath
-    $reopened = $false
-    try {
-        Invoke-WordCall 'documents reopen' { $application.Documents.Open($documentPath, $false, $false, $false) } | Out-Null
-        $reopened = $true
-    }
-    catch {
-        # Word can exit when its last document closes; the replaced file is already correct, so
-        # start a fresh instance and leave the document open there for the caller.
-        Add-CleanupFailure ("Could not reopen in the running Word instance: {0}" -f $_.Exception.Message)
-    }
-    if (-not $reopened) {
-        try {
-            $fresh = New-Object -ComObject Word.Application
-            $fresh.Visible = $true
-            $fresh.DisplayAlerts = 0
-            $fresh.Documents.Open($documentPath, $false, $false, $false) | Out-Null
-            $reopened = $true
-            $script:app = $fresh
-            $script:ownedWord = $false
-        }
-        catch {
-            Throw-WordError ("The file was replaced, but Word could not reopen it: {0}" -f $_.Exception.Message) 'WORD_FAILED'
-        }
-    }
-    return [ordered]@{
-        ok            = $true
-        action        = 'saved-closed-replaced-reopened'
-        reopened      = $reopened
-        savedWasDirty = $savedWasDirty
-    }
 }
 
 function Invoke-ApplyCommand {
@@ -1161,33 +1103,40 @@ function Invoke-ApplyCommand {
     if ($null -ne $trackedValue) {
         $tracked = [bool]$trackedValue
     }
-    $save = $false
-    $saveValue = Get-PropertyOrNull $Params 'save'
-    if ($null -ne $saveValue) {
-        $save = [bool]$saveValue
-    }
-    $keepOpen = $false
-    $keepOpenValue = Get-PropertyOrNull $Params 'keepOpen'
-    if ($null -ne $keepOpenValue) {
-        $keepOpen = [bool]$keepOpenValue
-    }
-    $script:keepOpen = $keepOpen
+    $failedOperation = $null
 
     Initialize-WordApplication
-    $document = Get-WordDocument $script:app $documentPath
+    # Live apply edits only a document the user already has open; it never opens, saves, or closes one.
+    $document = Find-OpenWordDocument $script:app $documentPath
+    if ($null -eq $document) {
+        Throw-WordError 'The document is not open in Word. Open it in Word first: word apply edits the live document and never saves implicitly.'
+    }
+    if (-not [bool](Invoke-WordCall 'document saved' { [bool]$document.Saved })) {
+        Throw-WordError 'The open document has unsaved changes. Save it or discard the changes before applying operations.' 'WORD_DOC_DIRTY'
+    }
+    $script:documentWasOpen = $true
     $previousTrackRevisions = [bool](Invoke-WordCall 'track revisions read' { [bool]$document.TrackRevisions })
-    Invoke-WordCall 'track revisions set' { $document.TrackRevisions = $tracked; $true } | Out-Null
     $revisionsBefore = [int](Invoke-WordCall 'revisions count' { [int]$document.Revisions.Count })
+    $targets = [System.Collections.Generic.List[object]]::new()
+    for ($index = 0; $index -lt $operations.Count; $index++) {
+        try { $targets.Add((Resolve-OperationTarget $document $operations[$index])) }
+        catch { throw ('Could not bind operation {0} ({1}): {2}' -f $index, $operations[$index].op, $_.Exception.Message) }
+    }
+    if (-not [bool](Invoke-WordCall 'document saved after binding' { [bool]$document.Saved })) {
+        Throw-WordError 'The document changed while binding live Word targets; no operations were started.' 'WORD_DOC_DIRTY'
+    }
     $applied = [System.Collections.Generic.List[object]]::new()
     $operationFailure = $null
     try {
+        Invoke-WordCall 'track revisions set' { $document.TrackRevisions = $tracked; $true } | Out-Null
         for ($operationIndex = 0; $operationIndex -lt $operations.Count; $operationIndex++) {
             $operation = $operations[$operationIndex]
             $operationName = [string](Get-PropertyOrNull $operation 'op')
             try {
-                $detail = Invoke-ComOperation $document $operation $operationIndex
+                $detail = Invoke-ComOperation $document $operation $targets[$operationIndex] $operationIndex
             }
             catch {
+                $failedOperation = [ordered]@{ index = $operationIndex; op = $operationName; message = $_.Exception.Message }
                 throw ('Operation {0} ({1}) failed: {2}' -f $operationIndex, $operationName, $_.Exception.Message)
             }
             $entry = [ordered]@{
@@ -1213,19 +1162,22 @@ function Invoke-ApplyCommand {
         }
     }
     if ($null -ne $operationFailure) {
+        # Word has no rollback: operations before the failed one stay in the live buffer, unsaved.
+        $documentSaved = $null
+        try { $documentSaved = [bool](Invoke-WordCall 'document saved' { [bool]$document.Saved }) } catch { }
+        $script:partialApply = [ordered]@{
+            completed     = [object[]]$applied.ToArray()
+            failed        = $failedOperation
+            documentSaved = $documentSaved
+        }
         throw $operationFailure
     }
 
-    if ($save) {
-        Invoke-WordCall 'document save' { $document.Save(); $true } | Out-Null
-    }
-    if ($keepOpen -and $script:ownedWord) {
-        try { Invoke-WordCall 'show application' { $script:app.Visible = $true; $true } | Out-Null } catch { }
-    }
     return [ordered]@{
         ok             = $true
         applied        = [object[]]$applied.ToArray()
         revisionsAdded = ($revisionsAfter - $revisionsBefore)
+        saved          = [bool](Invoke-WordCall 'document saved' { [bool]$document.Saved })
     }
 }
 
@@ -1348,6 +1300,9 @@ catch {
     if ($null -ne $script:lastComHresult -and $script:lastComHresult -ne 0) {
         $errorObject.hresult = Format-HResult $script:lastComHresult
     }
+    if ($null -ne $script:partialApply) {
+        $errorObject.partial = $script:partialApply
+    }
     $outcome = [ordered]@{
         ok    = $false
         error = $errorObject
@@ -1373,13 +1328,7 @@ finally {
         Add-CleanupFailure ("Word state cleanup failed: {0}" -f $_.Exception.Message)
     }
     try {
-        if ($script:failed -or -not $script:keepOpen) {
-            Close-WordApplication
-        }
-        else {
-            try { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($script:app) } catch { }
-            $script:app = $null
-        }
+        Close-WordApplication
     }
     catch {
         Add-CleanupFailure ("Word application cleanup failed: {0}" -f $_.Exception.Message)

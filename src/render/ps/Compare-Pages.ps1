@@ -148,7 +148,9 @@ public static class DocxPageComparator {
 }
 '@ -ReferencedAssemblies ([System.Drawing.Bitmap].Assembly.Location) | Out-Null
 
-$pairs = @(Get-Content -Raw -Encoding UTF8 -LiteralPath $PairsPath | ConvertFrom-Json)
+# Windows PowerShell 5.1 emits a parsed JSON array as one object, so enumerate it explicitly.
+$parsedPairs = Get-Content -Raw -Encoding UTF8 -LiteralPath $PairsPath | ConvertFrom-Json
+$pairs = @($parsedPairs | ForEach-Object { $_ })
 $results = New-Object 'System.Collections.Generic.List[object]'
 foreach ($pair in $pairs) {
     $result = [DocxPageComparator]::Compare($pair.left, $pair.right, [IO.Path]::GetFullPath($pair.outPng))

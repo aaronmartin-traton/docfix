@@ -287,4 +287,26 @@ describe('diff core', () => {
     expect(requirement?.words).toBeDefined();
     expect(requirement?.notes).toContain('lastModified TW token did not advance or is missing');
   });
+
+  test('accepts an unchanged TW token only when other requirements share it as the newest', () => {
+    const body = (first: string, third: string): string => [
+      paragraph('AER576_1 Requirement title'),
+      paragraph(first),
+      paragraph('Last Modified in TW2618'),
+      paragraph('AER576_2 Other requirement'),
+      paragraph('Untouched behavior'),
+      paragraph('Last Modified in TW2618'),
+      paragraph('AER576_3 Older requirement'),
+      paragraph(third),
+      paragraph('Last Modified in TW2500'),
+    ].join('');
+
+    const current = matching(diff(body('Old', 'Stale'), body('New', 'Stale'), 'ae'), 'requirement', 'changed');
+    const stale = matching(diff(body('Old', 'Stale'), body('Old', 'Changed'), 'ae'), 'requirement', 'changed');
+
+    expect(current[0]?.key).toBe('AER576_1');
+    expect(current[0]?.notes).toEqual([]);
+    expect(stale[0]?.key).toBe('AER576_3');
+    expect(stale[0]?.notes).toContain('lastModified TW token did not advance or is missing');
+  });
 });
