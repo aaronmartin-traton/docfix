@@ -56,16 +56,9 @@ bun src/main.ts inspect req/AE576_Brake_Function_Switch_Handler_3120519.docx
 bun src/main.ts inspect document.docx --format json
 ```
 
-Compare changed documents in a GitLab merge request (with GitLab access configured as required by the source loader):
+`--render` renders both versions and includes page comparisons. `--dpi 72` sets rendering resolution, and `--out DIR` chooses where rendered files and page-diff images are written. Without `--out`, render artifacts go under the system temporary directory. Rendering requires Microsoft Word to be installed (it need not be on `PATH`) and Windows PowerShell.
 
-```powershell
-bun src/main.ts diff --mr !123
-bun src/main.ts diff --mr group/project!123 --path req/ --format json
-```
-
-Modified and renamed documents are diffed; added and deleted documents are summarized. `--render` renders both versions and includes page comparisons. `--dpi 72` sets rendering resolution, and `--out DIR` chooses where rendered files and page-diff images are written. Without `--out`, render artifacts go under the system temporary directory. Rendering requires Microsoft Word to be installed (it need not be on `PATH`) and Windows PowerShell.
-
-GitLab API requests require HTTPS without embedded credentials, and the API host must match the configured project host. Loopback overrides are allowed for local testing; HTTP is allowed only on loopback. Redirects are rejected so a GitLab token is not forwarded to another endpoint.
+`docxtool` makes no network requests. Compare files or `<rev>:<path>` revisions from the local Git repository; GitLab merge-request comparison (`diff --mr`) is deferred and kept on the `feature/docx-mr-diff` branch.
 
 Work with a document that is open in Microsoft Word, or with the saved file's identity, fields, and snapshot:
 

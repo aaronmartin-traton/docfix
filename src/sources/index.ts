@@ -3,12 +3,11 @@ import { resolve } from 'node:path';
 import { DocxError } from '../errors.ts';
 import { parseLfsPointer } from '../pkg/lfs.ts'
 import { loadGitSource } from './git.ts';
-import { loadMergeRequestDocs } from './gitlab.ts';
 import { parseSourceSpec } from './spec.ts';
 
 import type { LoadedSource } from './types.ts';
 
-export type { LoadedSource, MrDocPair, SourceOrigin } from './types.ts';
+export type { LoadedSource, SourceOrigin } from './types.ts';
 
 export { parseSourceSpec };
 
@@ -61,5 +60,3 @@ export async function loadSource(spec: string, cwd: string): Promise<LoadedSourc
     },
   };
 }
-
-export { loadMergeRequestDocs };
