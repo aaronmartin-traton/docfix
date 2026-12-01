@@ -1,8 +1,8 @@
 # docxtool Quickstart Guide
 
-`docxtool` is a standalone utility for inspecting, diffing, patching, and applying tracked changes to Word `.docx` documents. It works headless (via direct OpenXML manipulation) and can also interact with live Microsoft Word instances via COM.
+`docxtool` is a standalone tool that inspects, compares, and patches Word `.docx` files and applies tracked changes. It can work directly with OpenXML without opening Word, or work with a running copy of Microsoft Word through COM.
 
-The compiled binary is at `dist/docxtool.exe`. Alternatively, you can run commands with `bun src/main.ts` from `utilities/docx-tools/`.
+The executable is at `dist/docxtool.exe`. You can also run commands with `bun src/main.ts` from `utilities/docx-tools/`.
 
 ---
 
@@ -60,19 +60,19 @@ docxtool diff old.docx new.docx --format redline -o redline.docx
 
 ### Plan and Apply Edits Headless
 
-1. **Plan operations** from differences:
+1. **Plan the edits** based on the differences between the files:
    ```powershell
    docxtool plan old.docx new.docx --hunks all -o changes.jsonl
    ```
-2. **Preview/verify operations** without writing:
+2. **Preview and verify the edits** without writing a file:
    ```powershell
    docxtool patch old.docx changes.jsonl --dry-run
    ```
-3. **Apply patch** with Track Changes enabled (default):
+3. **Apply the patch** with Track Changes on (the default):
    ```powershell
    docxtool patch old.docx changes.jsonl -o patched.docx --author "Your Name"
    ```
-   *Pass `--direct` to write changes directly without revision tracking.*
+   *Pass `--direct` to make the edits without tracking changes.*
 
 4. **Verify an existing patched file** against the planned operations:
    ```powershell
@@ -83,7 +83,7 @@ docxtool diff old.docx new.docx --format redline -o redline.docx
 
 ## 3. Working with Microsoft Word (Live COM)
 
-Live Word commands automate operations on documents opened in Microsoft Word without silent saves or corruption.
+Use these commands to work with documents open in Microsoft Word without silent saves or file corruption.
 
 ### Check Status
 Check if a document is open in Word, has unsaved changes, or is in Track Changes mode:
@@ -92,13 +92,13 @@ docxtool word status document.docx
 ```
 
 ### Apply Edits to Open Word Document
-Applies operations directly to Word's active buffer (does not save implicitly):
+Edit the document open in Word without saving it automatically:
 ```powershell
 docxtool word apply document.docx changes.jsonl
 ```
-- Edits are applied with Track Changes on by default.
-- Original target locators remain stable even if earlier edits insert or delete paragraphs/rows.
-- If verification succeeds, review the document in Word and save when satisfied.
+- Track Changes is on by default.
+- Edits use the original locations, so earlier inserts or deletes do not change which paragraphs or rows later edits target.
+- If verification passes, review the result in Word and save it when you are happy with it.
 
 ### Save or Snapshot
 ```powershell
@@ -110,7 +110,7 @@ docxtool word snapshot document.docx -o live-buffer.docx
 ```
 
 ### Safe Publish
-Replaces the target file on disk safely, handling Word lock handoffs and reopening cleanly:
+Replace the file on disk. If Word has the document open, the tool handles the file lock and reopens the document afterward:
 ```powershell
 docxtool word publish document.docx patched.docx --ops changes.jsonl
 ```
@@ -119,6 +119,6 @@ docxtool word publish document.docx patched.docx --ops changes.jsonl
 
 ## 4. Troubleshooting & Notes
 
-- **Exit code 4 (`VERIFY_FAILED`)**: A patch introduced changes outside the planned scope or violated package integrity. The tool prevents writing invalid files.
-- **Word locks / `WORD_DOC_DIRTY`**: If Word has unsaved changes when running `word apply` or `publish`, save or discard changes first so the baseline matches.
-- **PowerShell requirement**: Word integration commands require Windows PowerShell 5.1 (`powershell.exe`).
+- **Exit code 4 (`VERIFY_FAILED`)**: The patch changed something outside the plan or left the package invalid. The tool does not write the invalid file.
+- **Word locks / `WORD_DOC_DIRTY`**: If Word has unsaved changes when you run `word apply` or `publish`, save or discard them first so the document matches the version used to plan the edits.
+- **PowerShell requirement**: Commands that work with Word need Windows PowerShell 5.1 (`powershell.exe`).
