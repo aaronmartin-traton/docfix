@@ -1,10 +1,10 @@
 # docxtool
 
-`docxtool` inspects and compares Word `.docx` packages. It produces agent-oriented Markdown or stable JSON reports, including document identity, comments, fields, requirements, table rows, metadata, package changes, and optional rendered-page comparisons.
+`docxtool` inspects and compares Word `.docx` packages. It produces Markdown reports for agents or stable JSON reports. Reports can include document identity, comments, fields, requirements, table rows, metadata, and package changes. You can also compare rendered pages.
 
 ## Install and build
 
-From this directory, install the development toolchain, run checks, and build the standalone Windows executable:
+From this directory, install the development tools, run the checks, and build the standalone Windows executable:
 
 ```powershell
 bun install
@@ -12,15 +12,15 @@ bun run check
 bun run build
 ```
 
-The executable is written to `dist/docxtool.exe`. Bun can also run the CLI directly with `bun src/main.ts`.
+The build creates `dist/docxtool.exe`. You can also run the command-line tool directly with `bun src/main.ts`.
 
-For a concise workflow walkthrough and quick command reference, see the [User Guide](docs/USER_GUIDE.md).
+See the [User Guide](docs/USER_GUIDE.md) for the basic workflow and a quick command reference.
 
 
 
 ## Commands
 
-Compare files, Git revisions, or request a JSON report:
+Compare two files or Git revisions, or get the comparison as JSON:
 
 ```powershell
 bun src/main.ts diff old.docx new.docx
@@ -28,13 +28,13 @@ bun src/main.ts diff origin/main:req/AE576_Brake_Function_Switch_Handler_3120519
 bun src/main.ts diff old.docx new.docx --format json
 ```
 
-A source may be a filesystem path or `<rev>:<path>` resolved from the current Git repository. Profile selection defaults to `ae` when AE identity or AER requirement identifiers are present, otherwise `generic`; the selected profile is printed in the report. Use `--profile generic|ae` to override it. The default view is `accepted`; `--view original` compares original text.
+Use a file path or `<rev>:<path>` from the current Git repository. The tool picks the `ae` profile if it finds an AE identity or AER requirement identifiers; otherwise it picks `generic`. The report shows which profile it used. Use `--profile generic|ae` to choose one yourself. The default view is `accepted`; use `--view original` to compare the original text.
 
 ### Library normalizer
 
-The library-level `normalizeRequirementTables` API preserves explicit numeric `w:type="dxa"` widths by default. It normalizes auto or missing widths to 9360 dxa; pass `{ preserveWidths: false }` to force 9360 dxa on explicit widths. Paragraph `spacingAfter` is unchanged by default and can be enabled with `{ applySpacing: true }`; it does not create separation between adjacent tables.
+The `normalizeRequirementTables` library API keeps explicit numeric `w:type="dxa"` widths by default. It sets auto or missing widths to 9360 dxa. Pass `{ preserveWidths: false }` to set explicit widths to 9360 dxa too. By default, the API leaves paragraph `spacingAfter` unchanged. Pass `{ applySpacing: true }` to apply that spacing. This does not add space between adjacent tables.
 
-Plan and apply headless edits, verify an existing output, or generate a tracked redline:
+Plan and apply edits without opening Word, check an existing output file, or create a redline with tracked changes:
 
 ```powershell
 bun src/main.ts plan old.docx new.docx --hunks all -o changes.jsonl
@@ -44,13 +44,15 @@ bun src/main.ts verify old.docx patched.docx --ops changes.jsonl
 bun src/main.ts diff old.docx new.docx --format redline -o redline.docx --word-check
 ```
 
-Patch operations are tracked by default; `--direct` writes untracked changes. Patch and redline run verification before publishing and return exit code 4 with `VERIFY_FAILED` without writing an output that fails. `--dry-run` prints the verification report without writing a file. `plan` reports unsupported/skipped hunks on stderr rather than silently compiling them. `--source` supplies the source document for copy operations. `--author` overrides the configured identity; patch and redline print the selected author and source, such as `author: Martin, Aaron (TGRAMBD) (office)`. `--word-check` opens the verified output through Word's no-repair dialog and exports a PDF without rasterizing pages.
+By default, `patch` tracks changes. Use `--direct` to make untracked changes. Both `patch` and redline verify the result before writing it. If verification fails, they exit with code 4 (`VERIFY_FAILED`) without writing the output. Use `--dry-run` to print the verification report without writing a file.
 
-The verification JSON separates `warnings` from `violations`; an AE requirement edit whose `Last Modified` TW token is missing or unchanged is a warning and does not change `status`.
+`plan` reports unsupported or skipped hunks on stderr. Use `--source` to supply the document to copy from and `--author` to override the configured identity. Patch and redline print which author they used and where the name came from, for example `author: Martin, Aaron (TGRAMBD) (office)`. `--word-check` opens the verified output through Word's no-repair dialog and exports a PDF without turning the pages into images.
 
-`insertRow.cells` contains one value per physical template-row `w:tc`, not one per grid column; `gridSpan` remains within its physical cell.
+The verification JSON lists `warnings` separately from `violations`. If an AE requirement edit leaves its `Last Modified` TW token missing or unchanged, it appears as a warning and does not change `status`.
 
-Redline generation applies and verifies all compilable hunks and reports skipped hunk IDs and reasons on stderr. Compare the redline with the target to review skipped hunks such as TOC field results.
+`insertRow.cells` takes one value for each physical cell (`w:tc`) in the template row, not one value for each grid column. A `gridSpan` stays within its physical cell.
+
+A redline applies and verifies all hunks the tool can turn into operations. It prints the IDs of skipped hunks and why it skipped them on stderr. Compare the redline with the target to review any skipped hunks, such as TOC field results.
 
 Inspect one document's outline and metadata:
 
@@ -59,11 +61,11 @@ bun src/main.ts inspect req/AE576_Brake_Function_Switch_Handler_3120519.docx
 bun src/main.ts inspect document.docx --format json
 ```
 
-`--render` renders both versions and includes page comparisons. `--dpi 72` sets rendering resolution, and `--out DIR` chooses where rendered files and page-diff images are written. Without `--out`, render artifacts go under the system temporary directory. Rendering requires Microsoft Word to be installed (it need not be on `PATH`) and Windows PowerShell.
+Use `--render` to render both versions and compare their pages. `--dpi 72` sets the rendering resolution, and `--out DIR` sets where to save the rendered files and page-diff images. Without `--out`, the tool uses the system temporary directory. Rendering requires Windows PowerShell and an installed copy of Microsoft Word. Word does not have to be on `PATH`.
 
-`docxtool` makes no network requests. Compare files or `<rev>:<path>` revisions from the local Git repository; GitLab merge-request comparison (`diff --mr`) is deferred and kept on the `feature/docx-mr-diff` branch.
+`docxtool` makes no network requests. It compares local files and `<rev>:<path>` revisions from the local Git repository. GitLab merge-request comparison (`diff --mr`) is not available here; it remains on the `feature/docx-mr-diff` branch.
 
-Work with a document that is open in Microsoft Word, or with the saved file's identity, fields, and snapshot:
+Use these commands to work with a document open in Word or to check the saved file's identity, fields, and snapshot:
 
 ```powershell
 bun src/main.ts word status req/AE576_Brake_Function_Switch_Handler_3120519.docx
@@ -74,41 +76,55 @@ bun src/main.ts word apply req/AE576_Brake_Function_Switch_Handler_3120519.docx 
 bun src/main.ts word fields req/AE576_Brake_Function_Switch_Handler_3120519.docx --dry-run
 ```
 
-`word` commands drive Word through Windows PowerShell 5.1 and only ever touch the document named on the command line. `status` reports whether Word already has the file open, whether its buffer is dirty, its `ReadOnly`/`TrackRevisions` state, and Word's current user name. `save` saves the document buffer only when it is dirty; Word opens and closes the file if it was not already open. `snapshot` writes the live buffer (`Document.WordOpenXML`) to a DOCX without saving; `--strict` fails when the converted package is missing relationship parts that its XML references. `publish` verifies the patched file before replacing anything: with `--ops` it must be exactly that patch of the live document; without, it must parse and introduce no new identity, metadata, label, or custom-XML guard finding.
+The `word` commands use Windows PowerShell 5.1 to control Word. They only touch the document named on the command line:
 
-With `word publish --ops`, supply the original `--source` for copy operations and repeat `--direct` if the patch was built with it. Publish checks the replayed package contents. Build the patch with the same version of `docxtool` and do not edit or resave it in Word before publishing.
+- `status` shows whether Word has the file open, whether it has unsaved changes, the `ReadOnly` and `TrackRevisions` settings, and Word's current user name.
+- `save` saves only if there are unsaved changes. If the file was not already open, Word opens and closes it.
+- `snapshot` exports the open document (`Document.WordOpenXML`) to a DOCX without saving the original. `--strict` fails if the exported package lacks a relationship part that its XML references.
+- `publish` checks the patched file before replacing anything. With `--ops`, the file must match the result of applying those operations to the live document. Without `--ops`, the file must parse and introduce no new guard findings about identity, metadata, labels, or custom XML.
 
-All publish paths use the same Windows PowerShell 5.1 file handoff. A closed file
-does not start Word. When the document is open, Word closes it and reopens the
-published file. An initially dirty buffer is refused with `WORD_DOC_DIRTY`
-(exit 1) unless `--if-open close` permits saving it. Word closes with save enabled:
-edits arriving after the initial check are saved, never discarded, even with
-`--if-open fail`. The post-close check then refuses publication if those bytes
-differ from the verified input. Save dirty work and regenerate the patch from
-the saved document before retrying.
+With `word publish --ops`, pass the same `--source` for copy operations and pass `--direct` again if you used it to build the patch. Publish checks the package contents against the result of running the patch again. Use the same version of `docxtool` to build the patch, and do not edit or resave the patched file in Word before publishing.
 
-Publish stages verified bytes beside the target and preserves its access rules.
-It locks the original against writes and deletion, checks the expected hash
-through that handle, then moves the locked original to a unique recovery name.
-The staged file takes the target name only if that name is still vacant; neither
-move overwrites an existing file. A competing creator's file is preserved. If
-publication fails, the original is restored when possible; otherwise
-`WORD_DOC_DIRTY` reports the original's recovery path without replacing the
-competing file. Replacement retries acquire a fresh lock and recheck the hash.
+All publish paths use Windows PowerShell 5.1 to hand off the file. If the
+document is closed, publishing does not start Word. If it is open, Word closes
+the document and opens the published file. If the document already has
+unsaved changes, publish stops with `WORD_DOC_DIRTY` (exit 1) unless
+`--if-open close` allows it to save. Word closes with saving enabled, so any
+edits made after the first check are saved, never discarded, even with
+`--if-open fail`. After closing, publish stops if the saved bytes differ from
+the verified input. Save your changes and rebuild the patch from the saved
+document before trying again.
 
-This is a guarded handoff, **not a single atomic swap**. The filename is briefly
-absent between moves. An interruption can leave `.docxtool-original-*.docx` beside
-the target; preserve that recovery copy and inspect it before restoring anything.
-Publishing requires a regular local file. Read-only files and reparse points
-(including symbolic links and cloud placeholders) are refused.
+Publish puts a copy of the verified file next to the target and keeps the
+target's access rules. It locks the original against changes or deletion, uses
+that lock handle to check the expected hash, then moves the locked original to
+a unique recovery name. It moves the verified file to the target name only if
+that name is still free. Neither move overwrites an existing file. If another
+process creates a file at that name, publish leaves it alone. If publication
+fails, publish restores the original when it can. Otherwise, it reports the
+original's recovery path with `WORD_DOC_DIRTY` and leaves the competing file
+in place. On each retry, publish takes a new lock and checks the hash again.
 
-`apply` runs the ops in the live buffer of a document that is already open and saved in Word, with Track Changes (default) or `--direct`. It never opens, saves, or closes the document: it refuses a document that is not open or has unsaved changes, verifies a snapshot of the buffer against the ops, and leaves persisting to the explicit `word save`. If an operation fails midway, Word has no rollback: the earlier operations stay applied in the open buffer, unsaved. The error (`WORD_PARTIAL_APPLY`) lists the completed and failed operation indices and Word's saved state; review with `word snapshot`, then undo in Word (Ctrl+Z) or close the document without saving. `fields` refreshes body and header/footer fields with Track Changes temporarily off and restores it. Word's user name is never changed: `--author` on `word apply` requires Word to already use that name.
+The handoff uses two moves, **not a single atomic swap**. The target name is
+briefly absent between the moves. An interruption can leave a
+`.docxtool-original-*.docx` file beside the target. Keep that recovery copy
+and check it before restoring anything. Publishing requires a regular local
+file. It rejects read-only files and reparse points (including symbolic links
+and cloud placeholders).
 
-Each live apply locator addresses the original saved document; earlier inserts do not shift later targets. A batch that would reuse a target removed by an earlier operation is rejected before editing.
+`apply` edits a document that is already open and has no unsaved changes. It uses Track Changes by default; pass `--direct` for untracked edits. It never opens, saves, or closes the document. It checks a snapshot of the edited document against the planned operations. To keep the edits, explicitly run `word save`.
 
-Word rewrites metadata, package parts, sections, custom XML, existing revision markup, `[Content_Types].xml`, relationship parts, `docProps`, `docMetadata`, and `word/media` when it serializes a document, and normalizes punctuation (`0x00 - ` to `0x00- `); those differences are reported as `word-save` warnings. Content changes outside the applied ops, guard findings, and unparseable output stay violations (exit 4; the edits remain unsaved in the open document). A command stops only the WINWORD process it started and recorded (matched by process ID and start time); other Word processes, including ones started while the command runs, are never touched, and Word's `UserName`, options, and registry are never changed. `word` commands need Microsoft Word and Windows PowerShell.
+If an operation fails midway, Word does not undo the earlier edits. They remain unsaved in the open document. The `WORD_PARTIAL_APPLY` error lists the indices of completed and failed operations and whether Word marks the file as saved. Review the changes with `word snapshot`, then undo them in Word (Ctrl+Z) or close the document without saving.
 
-Markdown reports use a 200-line budget by default. Set `--max-lines N` to change it or use `--detail` to disable truncation. JSON reports contain the full diff result and are not line-budgeted. `--strict-identity` preserves the report but exits with code 4 when an identity guard error is found.
+`fields` refreshes fields in the body, headers, and footers. It temporarily turns off Track Changes and restores the previous setting. The tool never changes Word's user name. If you pass `--author` to `word apply`, Word must already use that name.
+
+Each locator used by live apply points to the original saved document. Earlier inserts do not change later targets. The tool refuses the batch before editing if a later operation targets something an earlier operation removes.
+
+When Word writes a document, it rewrites metadata, package parts, sections, custom XML, existing revision markup, `[Content_Types].xml`, relationship parts, `docProps`, `docMetadata`, and `word/media`. It also normalizes punctuation (for example, `0x00 - ` to `0x00- `). The tool reports those differences as `word-save` warnings. Content changes outside the planned operations, guard findings, and output the tool cannot parse are still violations. The tool exits with code 4 and leaves the edits unsaved in the open document.
+
+A command stops only the WINWORD process it started and recorded, matching both the process ID and start time. It leaves other Word processes alone, including any that start while the command runs. It never changes Word's `UserName`, options, or registry. The `word` commands need Microsoft Word and Windows PowerShell.
+
+Markdown reports are limited to 200 lines by default. Use `--max-lines N` to change the limit or `--detail` to remove it. JSON reports include the entire diff. With `--strict-identity`, an identity guard error makes the command exit with code 4, but the report is still available.
 
 Show options and version:
 
@@ -129,5 +145,8 @@ bun src/main.ts --version
 
 ## Limitations
 
-Supported operations include headless patching, tracked redline generation, and a local Microsoft Word bridge (`word status|save|snapshot|publish|apply|fields`). Non-compilable hunk families are reported as skipped and remain visible when the redline is compared with the target. Page rendering, `--word-check`, and the `word` commands require Windows, Windows PowerShell 5.1, and Microsoft Word. Publish uses a guarded two-move handoff with a brief filename gap and recovery copies, not crash-atomic replacement. Network/cloud publication and SharePoint checkout/check-in or upload-new-version are not implemented.
-DOCX ZIP packages with duplicate part names, an individual uncompressed part over 128 MiB, or aggregate uncompressed content over 512 MiB are rejected.
+The tool can patch files without opening Word, create tracked redlines, and work with local Microsoft Word documents (`word status|save|snapshot|publish|apply|fields`). It reports changes it cannot turn into operations as skipped. They remain visible if you compare the redline with the target.
+
+Page rendering, `--word-check`, and the `word` commands require Windows, Windows PowerShell 5.1, and Microsoft Word. Publish moves files in two steps, with a brief gap in which the target name is absent. It keeps a recovery copy but cannot guarantee an atomic replacement if interrupted. It does not publish to network or cloud locations or support SharePoint checkout, check-in, or uploading a new version.
+
+The tool rejects DOCX ZIP packages with duplicate part names, any uncompressed part over 128 MiB, or more than 512 MiB of uncompressed content in total.
