@@ -61,11 +61,38 @@ failure and keep both files.
 Until this passes, treat 3DEXPERIENCE compatibility as unproven. The public Dassault
 documentation does not say how capture markers are stored or matched.
 
+## 4a. Shipped in this fork (2026-12-27)
+
+Done on the `docxtool` branch of `aaronmartin-traton/neodoc`, without real
+documents and without Word:
+
+- **DocLang projection** (`src/doclang.js`): `openWord` → a DocLang XML instance.
+  Paragraphs become `<text>`/`<heading>`; element heads carry a `<thread>` whose
+  id is the editor's own paragraph id (hex paraId as-is, positional `#n` ids
+  offset by `0x80000000` so the two shapes cannot collide). Styles, list, cell
+  position, bookmarks, controls and locks go into `<label>`/`<custom>` — no
+  payload text is fabricated. Evals: `test/doclang.test.js` (E1 projection
+  fidelity, E2 thread stability across an edit, E5 thread-addressed batch).
+- **`.dclx` archive** (`src/doclang-pack.js`): projection + the original .docx
+  embedded byte-identically as the spec's `source` relationship, with a source
+  descriptor. Evals: `test/doclang-pack.test.js`.
+- **Agent tool server** (`plugin/server.js`): line-JSON stdio server exposing
+  read / project / edit / verify. Host passes author, mode and `--protect` after
+  the request, so the agent cannot weaken them. Evals: `test/plugin.test.js`.
+- **docxtools adapter** (`docxtool/src/doclang/`): the same surface consumed
+  from the Bun side across the process seam, with the E1–E6 eval suite
+  (`docxtool/test/doclang/adapter.test.ts`). The corpus requirement generator
+  stays the single fixture source (`docxtool/test/doclang/fixture.ts`).
+
+What the evals do NOT cover: real Word, 3DEXPERIENCE round trips, a fine-tuned
+model consuming the projection. Step 4 below is still the gate.
+
 ## 5. Connect the existing project
 
-- [ ] Call the CLI from it (or import the modules if it is JavaScript).
-- [ ] Give agents read, edit and verify only. Set `author`, `mode`, output path and
+- [x] Call the CLI from it (or import the modules if it is JavaScript).
+- [x] Give agents read, edit and verify only. Set `author`, `mode`, output path and
       `--protect` for the requirement id pattern in the host program.
+  (`plugin/server.js` and `docxtool/src/doclang/` both enforce this split.)
 - [ ] Keep `tracked` mode, with a person accepting changes in Word before check-in.
 - [ ] Keep the original file and the verify report for each edit.
 - [ ] Confirm the AI service in use is approved for these documents. `neodoc word`
