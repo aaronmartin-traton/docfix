@@ -19,7 +19,7 @@ const utf8 = new TextDecoder();
  * 2 MB deflate bomb expands to gigabytes, so the limit is enforced on the data
  * that comes out, not on the header that describes it.
  */
-async function inflateRaw(bytes, limit) {
+export async function inflateRaw(bytes, limit) {
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   const reader = stream.getReader();
   const chunks = [];

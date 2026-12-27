@@ -636,7 +636,7 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
-function crc32(bytes) {
+export function crc32(bytes) {
   let c = 0xffffffff;
 
   for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
@@ -653,7 +653,7 @@ function crc32(bytes) {
  * files but a valid, byte-identical-per-runtime package; upgrade to a hand-rolled
  * DEFLATE only if someone needs compressed output on such a runtime.
  */
-async function deflateRaw(bytes) {
+export async function deflateRaw(bytes) {
   try {
     const cs = new CompressionStream('deflate-raw');
     const writer = cs.writable.getWriter();

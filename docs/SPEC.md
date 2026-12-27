@@ -269,6 +269,9 @@ neodoc docx FILE [-o OUT]
 neodoc pdf FILE [-o OUT]
 neodoc html FILE [-o OUT]
 neodoc diff FILE_A FILE_B [--md] [--json]
+neodoc word inspect|read FILE.docx [--find TEXT] [--range A-B]
+neodoc word edit FILE.docx EDITS.json -o OUT.docx [--protect REGEX]
+neodoc word verify BEFORE.docx AFTER.docx
 neodoc serve FILE [--port N] [--open]
 neodoc bench FILE [--rounds N]
 neodoc css
@@ -288,6 +291,9 @@ neodoc css
 - Writes are atomic (temp + rename) and leave the file canonical: opening a
   document canonicalizes it first, so a write to an already-canonical file changes
   only the lines the command touched.
+
+- `word` is separate from the format: it edits an existing `.docx` without
+  converting it, and its contract is `docs/WORD-EDITING.md`.
 
 ## 8. Conversion
 

@@ -106,6 +106,11 @@ neodoc pdf report.nd.html                  # A4, base-14 fonts, images, link ann
 neodoc html report.nd.html                 # one self-contained .standalone.html file
 ```
 
+**Editing a Word file that must stay a Word file?** Converting drops metadata such as
+custom properties, content controls and bookmarks. Use `neodoc word` instead: it
+changes only the words you name, as tracked changes, and leaves every other part of
+the file byte-identical. See [docs/WORD-EDITING.md](docs/WORD-EDITING.md).
+
 Round trips are tested and visually checked: `docx → neodoc → docx` and
 `html → neodoc → html` keep text, headings, lists, tables (spans included),
 code, links, images, comments and tracked changes, and the same document always
@@ -126,6 +131,11 @@ src/comments.js   comments, replies, tracked changes
 src/markdown.js   HTML ↔ markdown
 src/docx.js       OOXML writer (web-standard APIs only)
 src/docx-import.js  OOXML reader: zip + XML scanner, zero dependencies
+src/word-edit.js  in-place edits to an existing .docx (docs/WORD-EDITING.md)
+src/word-model.js  read model: paragraphs, ids, locked text, metadata inventory
+src/word-verify.js  proves an edit, or shows what another tool lost
+src/opc.js        lossless package IO: untouched parts copied as stored
+src/xml-span.js   XML elements as source ranges
 src/html-import.js  web page → document (main content, vocabulary mapping)
 src/pdf.js        PDF writer: layout, pagination, tables, images
 src/pdf-fonts.js  base-14 fonts, WinAnsi encoding, advance widths
@@ -141,6 +151,8 @@ editor/neodoc-editor.html  generated: the same editor, one self-contained page
 tools/bundle.js   builds that page (node tools/bundle.js)
 docs/SPEC.md      normative format spec
 docs/CLI.md       command reference
+docs/WORD-EDITING.md  contract for editing .docx files in place
+docs/research/    background research, with sources
 docs/PRIOR-ART.md what was tried before and how it failed
 docs/PORTING.md   how to write a Neodoc implementation in another language
 ```

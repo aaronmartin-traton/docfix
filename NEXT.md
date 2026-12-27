@@ -1,0 +1,80 @@
+# Next: agent editing of Word requirements documents
+
+Goal: let agents edit `.docx` requirements used with Dassault 3DEXPERIENCE without
+losing metadata, structure or traceability. The engine exists
+([contract](docs/WORD-EDITING.md)). What is left needs Word and the real system.
+
+**Never commit a real document, its text, or JSON output from it.** Keep them outside
+this repository. `.gitignore` blocks Word files and `private/` as a backstop only.
+
+## 1. Set up (5 minutes)
+
+```bash
+git clone -b docx-agent-editing https://github.com/asmartin-ai/neodoc.git
+cd neodoc
+node --version      # 20.12 or newer
+node --test test/word-edit.test.js
+```
+
+- [ ] All tests pass on that machine.
+
+## 2. Find out what the real documents depend on
+
+Use a copy of one representative document, stored outside the repository.
+
+- [ ] Run `node bin/neodoc.js word inspect copy.docx`. Note bookmarks, content
+      controls, custom properties, custom XML, field types and style names.
+- [ ] Ask which product reads the file, because each depends on something different:
+
+| Product | Depends on | Consequence |
+|---|---|---|
+| Requirement Capture for Word (TRM) | Capture markers, shown as bookmarks | Bookmarks must survive |
+| Reqtify | Style names, text patterns and requirement ids | Styles and id text must not change |
+| Collaboration for Microsoft | Mapped file properties, and its own check-out | Properties must survive; check out through the app |
+
+Sources and open questions: [research](docs/research/word-requirements-tools.md).
+
+## 3. Measure what the existing project does today
+
+- [ ] Make one small edit with the existing tool.
+- [ ] Run `node bin/neodoc.js word verify before.docx after.docx`.
+- [ ] Keep the `lost`, `removedParts` and `otherPartsChanged` lists. They decide
+      whether to replace its writer or only add `verify` as a check.
+
+## 4. Prove the round trip on a test object
+
+Use a scratch document in a test workspace, not a released one. Stop at the first
+failure and keep both files.
+
+- [ ] Edit one requirement in `tracked` mode. Open it in Word: no repair prompt.
+- [ ] In Word, Reject All gives the original text. Accept All gives the new text.
+- [ ] Replace the last words of a paragraph and insert a paragraph after it in the
+      same batch, then Reject All. LibreOffice drops an empty paragraph here; check
+      that Word does not.
+- [ ] Accept the changes, save in Word, then `word verify` against the original.
+      Record what Word itself rewrites, including paragraph ids.
+- [ ] Check the file in through the normal route. Then check it out and compare.
+- [ ] Re-run capture or analysis. The same requirements must match: none new,
+      duplicated or deleted, and links intact.
+- [ ] Repeat with an unedited file as the control.
+
+Until this passes, treat 3DEXPERIENCE compatibility as unproven. The public Dassault
+documentation does not say how capture markers are stored or matched.
+
+## 5. Connect the existing project
+
+- [ ] Call the CLI from it (or import the modules if it is JavaScript).
+- [ ] Give agents read, edit and verify only. Set `author`, `mode`, output path and
+      `--protect` for the requirement id pattern in the host program.
+- [ ] Keep `tracked` mode, with a person accepting changes in Word before check-in.
+- [ ] Keep the original file and the verify report for each edit.
+- [ ] Confirm the AI service in use is approved for these documents. `neodoc word`
+      makes no network calls, but the agent sees whatever `read` returns.
+
+## 6. Build only if step 2 or 4 shows the need
+
+- [ ] Headers, footers, notes and comments: add when a real edit needs them.
+- [ ] Printed section numbers in `read`: add if agents are asked for "section 3.2.1".
+- [ ] Data-bound content controls: update the data store and the text together.
+- [ ] Edits to table rows.
+- [ ] An MCP server: only if the existing project cannot call a command.

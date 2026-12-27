@@ -53,7 +53,7 @@ const BOOLEAN_FLAGS = new Set(['check', 'write', 'w', 'json', 'text', 'stdin', '
 // Flags that take a value. Listing them keeps a value that looks like a flag intact
 // (`--md '-- x'`), while a following *known* flag still means "no value"
 // (`--file x --md` is markdown from that file). Keep in sync with USAGE below.
-const VALUE_FLAGS = new Set(['after', 'as', 'at', 'base', 'before', 'by', 'comments', 'file', 'for', 'format', 'html', 'into', 'md', 'o', 'on', 'port', 'rounds', 'say', 'style', 'title']);
+const VALUE_FLAGS = new Set(['after', 'as', 'at', 'base', 'before', 'by', 'comments', 'file', 'find', 'for', 'format', 'html', 'into', 'md', 'o', 'on', 'port', 'protect', 'range', 'rounds', 'say', 'style', 'title']);
 
 /** A flag we recognize — `-x`, `--x` or `--x=y` — as opposed to a file called `-w`. */
 function isKnownFlag(token) {
@@ -833,6 +833,57 @@ function cmdDiff(args) {
   return 1;
 }
 
+/** Edit an existing .docx in place, without converting it (docs/WORD-EDITING.md). Always prints JSON. */
+async function cmdWord(args) {
+  const [action, file, other] = args.positional;
+  const usage = 'word: usage: neodoc word inspect|read FILE, word edit FILE EDITS.json -o OUT, word verify BEFORE AFTER';
+  const print = (value) => out(JSON.stringify(value, null, 2));
+  if (!file) return fail(usage);
+  const bytes = new Uint8Array(readFileSync(file));
+  if (action === 'inspect') {
+    const { inspect, openWord } = await import('./word-model.js');
+    print(await inspect(await openWord(bytes)));
+    return 0;
+  }
+  if (action === 'read') {
+    const { openWord, outline } = await import('./word-model.js');
+    const view = outline(await openWord(bytes));
+    const total = view.paragraphs.length;
+    if (args.flags.range !== undefined) {
+      const m = /^(\d+)-(\d+)$/.exec(String(args.flags.range));
+      if (!m) return fail('word read: --range looks like 1-200');
+      view.paragraphs = view.paragraphs.slice(Math.max(0, Number(m[1]) - 1), Number(m[2]));
+    }
+    if (args.flags.find !== undefined) {
+      const wanted = String(args.flags.find).toLowerCase();
+      view.paragraphs = view.paragraphs.filter((p) => p.text.toLowerCase().includes(wanted));
+    }
+    print({ ...view, total });
+    return 0;
+  }
+  if (action === 'verify' && other) {
+    const { compareWord } = await import('./word-verify.js');
+    const report = await compareWord(bytes, new Uint8Array(readFileSync(other)));
+    print(report);
+    return report.ok ? 0 : 1;
+  }
+  if (action === 'edit' && other) {
+    const target = args.flags.o;
+    if (target === undefined || target === true || target === '-') return fail('word edit: -o OUT is required; the source file is never overwritten');
+    if (existsSync(target)) return fail(`word edit: ${target} already exists; choose a new name`);
+    let request;
+    try { request = JSON.parse((other === '-' ? readStdin() : readText(other)).replace(/^\ufeff/, '')); } catch (e) { return fail(`word edit: ${other}: ${e.message}`); }
+    const { editWord } = await import('./word-edit.js');
+    // The calling program can protect text here; the agent's own request cannot undo it.
+    const guard = args.flags.protect === undefined ? [] : [String(args.flags.protect)];
+    const { bytes: edited, ...report } = await editWord(bytes, { ...request, protect: [...(request?.protect ?? []), ...guard] });
+    if (edited) writeAtomic(target, null, edited);
+    print(edited ? { ...report, file: target } : report);
+    return report.ok ? 0 : 1;
+  }
+  return fail(usage);
+}
+
 /** Group the ops into git-like hunks: maximal runs of change between `same`s.
  *  The hunk header counts *blocks* (1-based), not lines: a block is the unit a
  *  document is written and reviewed in. */
@@ -1031,6 +1082,7 @@ const COMMANDS = {
   bench: cmdBench,
   serve: cmdServe,
   diff: cmdDiff,
+  word: cmdWord,
 };
 
 const USAGE = `neodoc ${VERSION} — plaintext HTML documents
@@ -1060,6 +1112,12 @@ const USAGE = `neodoc ${VERSION} — plaintext HTML documents
   neodoc pdf FILE [-o OUT]
   neodoc html FILE [-o OUT]                   standalone HTML (theme + images inlined)
   neodoc diff FILE_A FILE_B [--markdown] [--json]      semantic diff (blocks, not bytes)
+
+  neodoc word inspect FILE.docx               metadata, controls, bookmarks, fields (JSON)
+  neodoc word read FILE.docx [--find TEXT] [--range 1-200]
+  neodoc word edit FILE.docx EDITS.json -o OUT.docx [--protect REGEX]
+                                              lossless edits, as tracked changes
+  neodoc word verify BEFORE.docx AFTER.docx   what a tool changed or lost
 
   neodoc serve FILE [--port N] [--open]
   neodoc bench FILE [--rounds N]

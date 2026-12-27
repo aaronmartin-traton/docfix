@@ -148,6 +148,18 @@ navigation and page furniture (`mw-editsection`, `navbox`, `noprint`, …), and
 maps the vocabulary. Unknown elements are unwrapped — their text stays — and
 reported once.
 
+## Editing a Word file without converting it
+
+```bash
+neodoc word inspect spec.docx
+neodoc word read spec.docx --find "shall" --range 1-200
+neodoc word edit spec.docx edits.json -o spec.edited.docx --protect "REQ-\d+"
+neodoc word verify spec.docx spec.edited.docx
+```
+
+Use this, not `import` and `docx`, when the `.docx` must keep its metadata. The
+edit format, guarantees and refusals are in [WORD-EDITING.md](WORD-EDITING.md).
+
 ## Comparing versions
 
 ```bash

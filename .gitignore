@@ -6,3 +6,13 @@ playwright-report/
 test-results/
 .e2e-tmp/
 /doc.nd.html
+
+# This repository is public. Real documents never belong in it.
+/private/
+~$*
+*.doc
+*.docx
+*.docm
+*.dotx
+*.dotm
+!/test/fixtures/**/*.docx
