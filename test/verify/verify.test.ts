@@ -71,6 +71,20 @@ describe('patch verifier', () => {
     expect(report.status).toBe('PASS');
   });
 
+  test('accepts edited paragraphs inside single-paragraph cell hunks', () => {
+    for (let trial = 0; trial < 8; trial += 1) {
+      const before = `Cell before ${trial}`;
+      const after = `Cell after ${trial}`;
+      const cell = `<w:tbl><w:tr><w:tc>${paragraph(before)}</w:tc></w:tr></w:tbl>`;
+      const input = model(new Map([['word/document.xml', document(cell)]]));
+      const result = apply(input, { op: 'replaceText', loc: 't0:r0:c0:p0', find: before, text: after });
+      const output = loadModel(DocxPackage.open(result.bytes));
+      const report = verifyPatch(input, output, result.applied, true, profile, result.changedParts);
+
+      expect(report).toEqual({ status: 'PASS', violations: [], warnings: [] });
+    }
+  });
+
   test('accepts a declared styles.xml change only for operations that copy content', () => {
     const styles = (...ids: string[]) => `<w:styles xmlns:w="${W}">${ids.map((id) => `<w:style w:styleId="${id}"/>`).join('')}</w:styles>`;
     const body = document(paragraph('Same.'));

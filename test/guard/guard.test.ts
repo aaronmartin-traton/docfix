@@ -22,35 +22,34 @@ function model(
 const ae = getProfile('ae');
 
 describe('document guard', () => {
-  test('reports every shared identity mismatch with both values', () => {
-    const a = model(new Map([['MX_NAME', 'Brake'], ['objectId', '123'], ['cdmObjectId', '456']]));
-    const b = model(new Map([['MX_NAME', 'Clutch'], ['objectId', '789'], ['cdmObjectId', '999']]));
-    const findings = runGuard(a, b, ae);
+  test('never drops or changes a source identity, while allowing output-only identities', () => {
+    const keys = ['cdmObjectId', 'objectId'] as const;
+    const values = [undefined, 'one', 'two'];
+    const states = values.flatMap((first) => values.map((second) => [first, second] as const));
 
-    expect(findings.map((finding) => finding.code)).toEqual(['IDENTITY_MISMATCH', 'IDENTITY_MISMATCH', 'IDENTITY_MISMATCH', 'METADATA_CHANGED']);
-    expect(findings).toContainEqual({ code: 'IDENTITY_MISMATCH', severity: 'error', message: 'Document identity MX_NAME differs: A=Brake; B=Clutch.' });
+    for (const source of states) {
+      for (const output of states) {
+        const sourceMap = new Map(keys.flatMap((key, index) => source[index] === undefined ? [] : [[key, source[index]!]]));
+        const outputMap = new Map(keys.flatMap((key, index) => output[index] === undefined ? [] : [[key, output[index]!]]));
 
-    expect(findings).toContainEqual({ code: 'IDENTITY_MISMATCH', severity: 'error', message: 'Document identity objectId differs: A=123; B=789.' });
+        const expected = keys.flatMap((key, index) => {
+          const before = source[index];
+          const after = output[index];
 
-    expect(findings).toContainEqual({ code: 'IDENTITY_MISMATCH', severity: 'error', message: 'Document identity cdmObjectId differs: A=456; B=999.' });
-  });
+          if (before === undefined || before === after) return [];
 
-  test('fails when output drops a source identity property', () => {
-    const a = model(new Map([['objectId', '123'], ['cdmObjectId', '456']]));
-    const b = model(new Map());
-    const findings = runGuard(a, b, ae);
+          return [after === undefined
+            ? `Document identity ${key} is missing from B: A=${before}.`
+            : `Document identity ${key} differs: A=${before}; B=${after}.`];
+        });
 
-    expect(findings).toEqual([
-      { code: 'IDENTITY_MISMATCH', severity: 'error', message: 'Document identity cdmObjectId is missing from B: A=456.' },
-      { code: 'IDENTITY_MISMATCH', severity: 'error', message: 'Document identity objectId is missing from B: A=123.' },
-    ]);
-  });
+        const actual = runGuard(model(sourceMap), model(outputMap), ae)
+          .filter((finding) => finding.code === 'IDENTITY_MISMATCH')
+          .map((finding) => finding.message);
 
-  test('does not flag identity properties that only the output has', () => {
-    const a = model(new Map());
-    const b = model(new Map([['objectId', '123']]));
-
-    expect(runGuard(a, b, ae)).toEqual([]);
+        expect(actual).toEqual(expected);
+      }
+    }
   });
 
   test('warns when DOCPROPERTY results do not match B custom properties', () => {
@@ -89,5 +88,29 @@ describe('document guard', () => {
 
     expect(findings.map((finding) => finding.code)).toEqual(['METADATA_CHANGED', 'LABEL_CHANGED', 'CUSTOMXML_CHANGED']);
     expect(findings[2]?.message).toContain('customXml/item1.xml content changed');
+  });
+
+  test('treats customXml renumbering as unchanged content for every item rotation', () => {
+    const contents = [
+      ['<x:root xmlns:x="urn:example"><x:value>alpha</x:value></x:root>', 'customXml/item1.xml'],
+      ['<root xmlns="urn:example"><value>beta</value></root>', 'customXml/item2.xml'],
+      ['<root xmlns="urn:example"><value>alpha</value></root>', 'customXml/item3.xml'],
+    ] as const;
+
+    const sourceParts = new Map(contents.map(([xml, name]) => [name, xml]));
+
+    const source = model(new Map(), [], contents.map(([, name]) => name), sourceParts);
+
+    for (let shift = 1; shift < contents.length; shift += 1) {
+      const renamed = contents.map(([xml], index) => [
+        `customXml/item${((index + shift) % contents.length) + 1}.xml`,
+        xml,
+      ] as const);
+
+      const output = model(new Map(), [], renamed.map(([name]) => name), new Map(renamed.map(([name, xml]) => [name, xml])));
+      const customXmlFindings = runGuard(source, output, ae).filter((finding) => finding.code === 'CUSTOMXML_CHANGED');
+
+      expect(customXmlFindings).toEqual([]);
+    }
   });
 });

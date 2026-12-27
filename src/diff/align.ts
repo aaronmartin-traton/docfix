@@ -9,10 +9,6 @@ interface Anchor {
   readonly right: number;
 }
 
-interface CountedIndex {
-  count: number;
-  index: number;
-}
 
 function itemAt<T extends object | string>(items: readonly T[], index: number): T {
   const item = items[index];
@@ -68,39 +64,6 @@ function increasingAnchors(candidates: readonly Anchor[]): Anchor[] {
   return result;
 }
 
-function uniqueAnchors<T extends object | string>(left: readonly T[], right: readonly T[], leftKey: (item: T) => string, rightKey: (item: T) => string): Anchor[] {
-  const rightCounts = new Map<string, CountedIndex>();
-
-  for (let index = 0; index < right.length; index += 1) {
-    const key = rightKey(itemAt(right, index));
-    const found = rightCounts.get(key);
-
-    if (found === undefined) rightCounts.set(key, { count: 1, index });
-    else found.count += 1;
-  }
-
-  const leftCounts = new Map<string, CountedIndex>();
-
-  for (let index = 0; index < left.length; index += 1) {
-    const key = leftKey(itemAt(left, index));
-    const found = leftCounts.get(key);
-
-    if (found === undefined) leftCounts.set(key, { count: 1, index });
-    else found.count += 1;
-  }
-
-  const candidates: Anchor[] = [];
-
-  for (let index = 0; index < left.length; index += 1) {
-    const key = leftKey(itemAt(left, index));
-    const leftEntry = leftCounts.get(key);
-    const rightEntry = rightCounts.get(key);
-
-    if (leftEntry?.count === 1 && rightEntry?.count === 1) candidates.push({ left: index, right: rightEntry.index });
-  }
-
-  return increasingAnchors(candidates);
-}
 
 function histogramAnchors<T extends object | string>(left: readonly T[], right: readonly T[], leftStart: number, leftEnd: number, rightStart: number, rightEnd: number, leftKey: (item: T) => string, rightKey: (item: T) => string): Anchor[] {
   const rightPositions = new Map<string, number[]>();
@@ -245,6 +208,10 @@ function alignRegion<T extends object | string>(left: readonly T[], right: reado
 
   if (total <= 1500) return myers(left, right, leftStart, leftEnd, rightStart, rightEnd, leftKey, rightKey);
 
+  const exact = exactAlignment(left, right, leftStart, leftEnd, rightStart, rightEnd, leftKey, rightKey);
+
+  if (exact !== undefined) return exact;
+
   const anchors = histogramAnchors(left, right, leftStart, leftEnd, rightStart, rightEnd, leftKey, rightKey);
 
   if (anchors.length === 0) return directEdits(leftEnd - leftStart, rightEnd - rightStart, leftStart, rightStart);
@@ -269,28 +236,58 @@ function alignRegion<T extends object | string>(left: readonly T[], right: reado
   return result;
 }
 
-/** Aligns sequences with Myers in bounded regions and unique-key histogram anchors. */
-export function alignSequences<T extends object | string>(left: readonly T[], right: readonly T[], leftKey: (item: T) => string, rightKey: (item: T) => string = leftKey): SequenceEdit[] {
-  const anchors = uniqueAnchors(left, right, leftKey, rightKey);
+/** Returns positional equal edits when all keys in a region match. */
+function exactAlignment<T extends object | string>(left: readonly T[], right: readonly T[], leftStart: number, leftEnd: number, rightStart: number, rightEnd: number, leftKey: (item: T) => string, rightKey: (item: T) => string): SequenceEdit[] | undefined {
+  if (leftEnd - leftStart !== rightEnd - rightStart) return undefined;
 
-  if (anchors.length === 0) return alignRegion(left, right, 0, left.length, 0, right.length, leftKey, rightKey);
-
-  const result: SequenceEdit[] = [];
-  let previousLeft = 0;
-  let previousRight = 0;
-
-  for (const anchor of anchors) {
-    const gap = alignRegion(left, right, previousLeft, anchor.left, previousRight, anchor.right, leftKey, rightKey);
-
-    for (const edit of gap) result.push(edit);
-    append(result, 'equal', anchor.left, anchor.right);
-    previousLeft = anchor.left + 1;
-    previousRight = anchor.right + 1;
+  for (let offset = 0; offset < leftEnd - leftStart; offset += 1) {
+    if (leftKey(itemAt(left, leftStart + offset)) !== rightKey(itemAt(right, rightStart + offset))) return undefined;
   }
 
-  const tail = alignRegion(left, right, previousLeft, left.length, previousRight, right.length, leftKey, rightKey);
+  const result: SequenceEdit[] = [];
 
-  for (const edit of tail) result.push(edit);
+  for (let offset = 0; offset < leftEnd - leftStart; offset += 1) append(result, 'equal', leftStart + offset, rightStart + offset);
+
+  return result;
+}
+
+/** Uses exact Myers in bounded cores and preserves matching edges before choosing large-region anchors. */
+export function alignSequences<T extends object | string>(left: readonly T[], right: readonly T[], leftKey: (item: T) => string, rightKey: (item: T) => string = leftKey): SequenceEdit[] {
+  const total = left.length + right.length;
+
+  if (total <= 1500) return alignRegion(left, right, 0, left.length, 0, right.length, leftKey, rightKey);
+
+  let leftStart = 0;
+  let rightStart = 0;
+
+  while (leftStart < left.length && rightStart < right.length
+    && leftKey(itemAt(left, leftStart)) === rightKey(itemAt(right, rightStart))) {
+    leftStart += 1;
+    rightStart += 1;
+  }
+
+  let leftEnd = left.length;
+  let rightEnd = right.length;
+
+  while (leftEnd > leftStart && rightEnd > rightStart
+    && leftKey(itemAt(left, leftEnd - 1)) === rightKey(itemAt(right, rightEnd - 1))) {
+    leftEnd -= 1;
+    rightEnd -= 1;
+  }
+
+  const result: SequenceEdit[] = [];
+
+  for (let index = 0; index < leftStart; index += 1) append(result, 'equal', index, index);
+
+  const middle = alignRegion(left, right, leftStart, leftEnd, rightStart, rightEnd, leftKey, rightKey);
+
+  for (const edit of middle) result.push(edit);
+
+  while (leftEnd < left.length && rightEnd < right.length) {
+    append(result, 'equal', leftEnd, rightEnd);
+    leftEnd += 1;
+    rightEnd += 1;
+  }
 
   return result;
 }

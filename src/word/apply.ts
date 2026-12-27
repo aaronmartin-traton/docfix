@@ -486,7 +486,7 @@ export function verifyWordApply(
     const more = names.length > SHOWN_MEMBERS ? ` and ${names.length - SHOWN_MEMBERS} more` : '';
     const detail = names.length === 0 ? '' : ` (${names.slice(0, SHOWN_MEMBERS).join(', ')}${more})`;
 
-    warnings.push(warning('word-save', `Word rewrote ${names.length > 0 ? names.length : rewrittenParts} package parts on save${detail}; serialization only, no content change.`, undefined));
+    warnings.push(warning('word-save', `Word rewrote ${names.length > 0 ? names.length : rewrittenParts} package parts on save${detail}.`, undefined));
   }
 
   if (otherMembers.size > 0) {

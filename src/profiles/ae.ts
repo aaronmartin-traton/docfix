@@ -104,6 +104,7 @@ function addRequirement(
   output.push({
     id: start.id,
     variant: start.variant,
+    context: /(?:^|:)t\d+:r\d+:c\d+:/.test(firstParagraph.loc) ? 'table' : 'body',
     startLoc: firstParagraph.loc,
     endLoc: lastParagraph.loc,
     lastModified: modified,
@@ -184,7 +185,11 @@ function findRequirements(model: DocModel, view: View): readonly Requirement[] {
 
   if (current) addRequirement(requirements, paragraphs, current, end, undefined);
 
-  return requirements;
+  const tableIds = new Set<string>();
+
+  for (const requirement of requirements) if (requirement.context === 'table') tableIds.add(requirement.id);
+
+  return requirements.filter((requirement) => requirement.context === 'table' || !tableIds.has(requirement.id));
 }
 
 function normalizedHeader(text: string): string {

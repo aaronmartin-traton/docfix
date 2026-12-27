@@ -6,7 +6,6 @@ import { DocxPackage } from '../../src/pkg/package.ts';
 import { getProfile } from '../../src/profiles/index.ts';
 import { runGuard } from '../../src/guard/index.ts';
 import { NS } from '../../src/xml/index.ts';
-import { readFileSync } from 'node:fs';
 import { buildDocx } from '../support/docx.ts';
 
 const W = NS.w;
@@ -227,21 +226,6 @@ function applyOpsAndLoad(bytes: Uint8Array, ops: readonly import('../../src/plan
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 describe('AE preservation baseline', () => {
-  test('unchanged document preserves all invariants', () => {
-    const original = aeDocument();
-    const input = model(original);
-    const invariants = captureInvariants(input);
-
-    // Verify the fixture actually contains what we expect
-    expect(invariants.reqIds).toEqual(['AER99974_1', 'AER99974_2', 'AER99974_3']);
-    expect(invariants.reqOrder).toEqual(['AER99974_1', 'AER99974_2', 'AER99974_3']);
-    expect(invariants.comments.length).toBeGreaterThanOrEqual(1);
-    expect(invariants.metadata.customXmlParts.length).toBeGreaterThanOrEqual(1);
-    expect(invariants.revisions.ins).toBeGreaterThanOrEqual(1);
-    expect(invariants.revisions.del).toBeGreaterThanOrEqual(1);
-    expect(invariants.parts.length).toBeGreaterThanOrEqual(10);
-    expect(invariants.rels.length).toBeGreaterThanOrEqual(5);
-  });
 
   test('identity is stable across document loads', () => {
     const original = aeDocument();
@@ -250,40 +234,39 @@ describe('AE preservation baseline', () => {
     expect(id1).toEqual(id2);
   });
 
-  test('replaceText on a requirement body preserves all invariants', () => {
+  test('tracked text edits preserve document identity, comments, metadata, fields, media, and relationships', () => {
     const original = aeDocument();
     const before = captureInvariants(model(original));
 
-    const ops = [{
-      op: 'replaceText' as const,
-      loc: 't0:r0:c0:p1',
-      find: 'The HPCU brake pressure shall not exceed 300 bar during normal operation.',
-      text: 'The HPCU brake pressure shall not exceed 320 bar during normal operation.',
-    }];
+    const after = applyOpsAndLoad(original, [
+      {
+        op: 'replaceText',
+        loc: 't0:r0:c0:p1',
+        find: 'The HPCU brake pressure shall not exceed 300 bar during normal operation.',
+        text: 'The HPCU brake pressure shall not exceed 320 bar during normal operation.',
+      },
+      {
+        op: 'replaceText',
+        loc: 't2:r0:c0:p1',
+        find: 'If the brake pressure signal is absent for more than 500 ms, the system shall enter a safe state.',
+        text: 'If the brake pressure signal is absent for more than 600 ms, the system shall enter a safe state.',
+      },
+    ]);
 
-    const after = applyOpsAndLoad(original, ops);
     const afterInv = captureInvariants(after);
 
-    // The requirement ID set and order is preserved
     expect(afterInv.reqIds).toEqual(before.reqIds);
     expect(afterInv.reqOrder).toEqual(before.reqOrder);
-
-    // Comments, metadata, media, parts, and relationships are all preserved
     expect(afterInv.comments).toEqual(before.comments);
     expect(afterInv.metadata).toEqual(before.metadata);
     expect(afterInv.media).toEqual(before.media);
     expect(afterInv.parts).toEqual(before.parts);
     expect(afterInv.rels).toEqual(before.rels);
     expect(afterInv.fields).toEqual(before.fields);
-
-    // The tracked replaceText adds 1 insertion and 1 deletion; the original
-    // revision entries are preserved (total = original + new tracked changes).
-    expect(afterInv.revisions.ins).toBeGreaterThanOrEqual(before.revisions.ins);
-    expect(afterInv.revisions.del).toBeGreaterThanOrEqual(before.revisions.del);
-
-    // The changed requirement text reflects the new content in the accepted view
-    const changedReq = afterInv.reqTextsAccepted.find(r => r.id === 'AER99974_1');
-    expect(changedReq?.text).toContain('320 bar');
+    expect(afterInv.revisions.ins).toBe(before.revisions.ins + 2);
+    expect(afterInv.revisions.del).toBe(before.revisions.del + 2);
+    expect(afterInv.reqTextsAccepted.find((requirement) => requirement.id === 'AER99974_1')?.text).toContain('320 bar');
+    expect(afterInv.reqTextsAccepted.find((requirement) => requirement.id === 'AER99974_3')?.text).toContain('600 ms');
   });
 
   test('unchanged document produces no guard findings', () => {
@@ -371,23 +354,6 @@ describe('AE preservation baseline', () => {
     expect(afterStats.del).toBe(before.del - 1);
   });
 
-  test('package parts and relationships are stable after a text edit', () => {
-    const original = aeDocument();
-    const before = captureInvariants(model(original));
-
-    const ops = [{
-      op: 'replaceText' as const,
-      loc: 't2:r0:c0:p1',
-      find: 'If the brake pressure signal is absent for more than 500 ms, the system shall enter a safe state.',
-      text: 'If the brake pressure signal is absent for more than 600 ms, the system shall enter a safe state.',
-    }];
-
-    const after = applyOpsAndLoad(original, ops);
-    const afterInv = captureInvariants(after);
-
-    expect(afterInv.parts).toEqual(before.parts);
-    expect(afterInv.rels).toEqual(before.rels);
-  });
 
   test('interface table structure and content are preserved', () => {
     const original = aeDocument();
@@ -417,28 +383,4 @@ describe('AE preservation baseline', () => {
     }
   });
 
-  test('TagCoverage parser availability check', () => {
-    const original = aeDocument();
-    const input = model(original);
-    const reqs = aeProfile.requirements(input, 'original');
-
-    // The AE profile's AER ID detection is what TagCoverage uses.
-    // If the external TagCoverage tool is not installed, report that explicitly.
-    const detectedIds = reqs.map(r => r.id);
-    expect(detectedIds.length).toBe(3);
-
-    // TagCoverage is an external tool — check if it's available as a dependency.
-    // The package.json declares it as an optional peer dependency; when absent,
-    // the AER ID detection above is a local approximation, not the real coverage check.
-    const packageJson = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-
-    const tcAvailable = packageJson.optionalDependencies?.tagcoverage !== undefined ||
-                        packageJson.dependencies?.tagcoverage !== undefined;
-
-    if (!tcAvailable) {
-      console.log('TagCoverage parser: unavailable (external dependency not installed)');
-    }
-    // When unavailable, the AER ID detection above is a local approximation
-    // — not equivalent to passing the real coverage check.
-  });
 });

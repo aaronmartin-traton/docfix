@@ -13,6 +13,8 @@ let oldPath = '';
 let newPath = '';
 let identityAPath = '';
 let identityBPath = '';
+let requirementPath = '';
+let ambiguousRequirementPath = '';
 
 function paragraph(text: string): string {
   return `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
@@ -43,6 +45,15 @@ async function writeFixture(path: string, text: string, identity: string | undef
   await writeFile(path, buildDocx(parts));
 }
 
+async function writeRequirementFixture(path: string, definitions: readonly string[]): Promise<void> {
+  const prose = paragraph('AER123_1 This paragraph explains the requirement.');
+  const rows = definitions.map((definition) => `<w:tr><w:tc>${paragraph(definition)}</w:tc></w:tr>`).join('');
+  const table = `<w:tbl>${rows}</w:tbl>`;
+  const xml = `<w:document xmlns:w="${WORD_NS}"><w:body>${prose}${table}<w:sectPr/></w:body></w:document>`;
+
+  await writeFile(path, buildDocx(new Map([['word/document.xml', xml]])));
+}
+
 async function runCli(...args: string[]): Promise<{ readonly code: number; readonly stdout: string; readonly stderr: string }> {
   const child = Bun.spawn(['bun', 'src/main.ts', ...args], {
     cwd: ROOT,
@@ -63,10 +74,14 @@ beforeAll(async () => {
   newPath = join(directory, 'new.docx');
   identityAPath = join(directory, 'identity-a.docx');
   identityBPath = join(directory, 'identity-b.docx');
+  requirementPath = join(directory, 'requirement.docx');
+  ambiguousRequirementPath = join(directory, 'ambiguous-requirement.docx');
   await writeFixture(oldPath, 'The first text.', undefined);
   await writeFixture(newPath, 'The changed text.', undefined);
   await writeFixture(identityAPath, 'Identity A.', 'AER576');
   await writeFixture(identityBPath, 'Identity B.', 'AER577');
+  await writeRequirementFixture(requirementPath, ['AER123_1 Table definition.']);
+  await writeRequirementFixture(ambiguousRequirementPath, ['AER123_1 First definition.', 'AER123_1 Second definition.']);
 });
 
 afterAll(async () => {
@@ -125,6 +140,29 @@ describe('docxtool CLI', () => {
     const outline = JSON.parse(inspectJson.stdout);
     expect(outline.stories[0]?.tables.length).toBeGreaterThan(0);
     expect(outline.metadata.custom).toEqual({});
+  });
+
+  test('reports requirement ambiguity in JSON and Markdown guard findings', async () => {
+    const unchangedJson = await runCli('diff', requirementPath, requirementPath, '--profile', 'ae', '--format', 'json');
+    const unchangedValue = JSON.parse(unchangedJson.stdout);
+    const unchangedMarkdown = await runCli('diff', requirementPath, requirementPath, '--profile', 'ae');
+
+    expect(unchangedJson.code).toBe(0);
+    expect(unchangedValue.hunks.filter((hunk: { readonly kind: string }) => hunk.kind === 'requirement')).toEqual([]);
+    expect(unchangedValue.guard).toEqual([]);
+    expect(unchangedMarkdown.stdout).not.toContain('REQUIREMENT_MATCH_AMBIGUOUS');
+
+    const ambiguousJson = await runCli('diff', ambiguousRequirementPath, ambiguousRequirementPath, '--profile', 'ae', '--format', 'json');
+    const ambiguousValue = JSON.parse(ambiguousJson.stdout);
+    const ambiguousMarkdown = await runCli('diff', ambiguousRequirementPath, ambiguousRequirementPath, '--profile', 'ae');
+    const finding = ambiguousValue.guard.find((item: { readonly code: string }) => item.code === 'REQUIREMENT_MATCH_AMBIGUOUS');
+
+    expect(ambiguousJson.code).toBe(0);
+    expect(ambiguousValue.hunks.filter((hunk: { readonly kind: string }) => hunk.kind === 'requirement')).toEqual([]);
+    expect(finding?.severity).toBe('warning');
+    expect(ambiguousMarkdown.stdout).toContain('## Guard findings');
+    expect(ambiguousMarkdown.stdout).toContain('REQUIREMENT_MATCH_AMBIGUOUS');
+    expect(ambiguousMarkdown.stdout).toContain('## Requirements\n_No changes._');
   });
 
   test('truncates Markdown to the configured line budget', async () => {

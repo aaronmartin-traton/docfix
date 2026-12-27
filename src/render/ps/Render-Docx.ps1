@@ -114,9 +114,6 @@ public static class DocxRenderWindow {
             if ($newPids -contains [int]$windowPid) {
                 $wordPid = [int]$windowPid
             }
-            elseif ($newPids.Count -eq 1) {
-                $wordPid = [int]$newPids[0]
-            }
         }
 
         if ($wordPid -eq 0) {

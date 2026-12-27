@@ -239,6 +239,36 @@ describe('plan compiler', () => {
     expect(result.ops[0]).toMatchObject({ op: 'replaceText', loc: 't1:r0:c0:p1', text: 'Requirement body new wording.' });
   });
 
+
+  test('selects the exact table occurrence when an ID has multiple additions', () => {
+    const narrativeA = plainParagraph('AER576_9 Old prose mention.');
+    const narrativeB = plainParagraph('AER576_9 Updated prose mention.');
+    const sharedRows = ['Shared context one.', 'Shared context two.', 'Shared context three.'].map((text) => row([text]));
+
+    const a = model(`${narrativeA}${table([
+      ...sharedRows,
+      `<w:tr><w:tc>${paragraph('Old first heading', 'first-head')}${paragraph('Old first detail.', 'first-body')}</w:tc></w:tr>`,
+      `<w:tr><w:tc>${paragraph('Old second heading', 'second-head')}${paragraph('Old second detail.', 'second-body')}</w:tc></w:tr>`,
+    ])}`);
+
+    const b = model(`${narrativeB}${table([
+      ...sharedRows,
+      `<w:tr><w:tc>${paragraph('AER576_9 First table requirement', 'first-head')}${paragraph('First table detail.', 'first-body')}</w:tc></w:tr>`,
+      `<w:tr><w:tc>${paragraph('AER576_9 Second table requirement', 'second-head')}${paragraph('Second table detail.', 'second-body')}</w:tc></w:tr>`,
+    ])}`);
+
+    const diff = pair(a, b, 'ae');
+
+    const requirement = diff.hunks.find((hunk) => hunk.kind === 'requirement' && hunk.newLoc === 't0:r3:c0:p0');
+
+    if (requirement === undefined) throw new Error('Expected the first table occurrence to produce a requirement hunk.');
+
+    const result = compilePlan(diff, a, b, [requirement.id]);
+
+    expect(result.skipped).toEqual([]);
+    expect(result.ops.length).toBeGreaterThan(0);
+    expect(result.ops.every((op) => JSON.stringify(op).includes('t0:r3'))).toBe(true);
+  });
   test('expands a requirement spanning table rows to body edits in its other column', () => {
     const spanning = (body: string): string => table([
       `<w:tr><w:tc>${paragraph('AER576_2', 'req2-id')}</w:tc><w:tc>${paragraph(body, 'req2-body')}</w:tc></w:tr>`,

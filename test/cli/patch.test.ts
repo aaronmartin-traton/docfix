@@ -102,4 +102,49 @@ describe('patch CLI', () => {
     expect(result.stdout).toContain('"hunk": "h1"');
     expect(result.stderr).toContain('error[VERIFY_FAILED]:');
   });
+
+  test('publish rejects both omitted and incorrect in-scope edits without replacing the file', async () => {
+    const live = join(directory, 'scope-input.docx');
+    const candidate = join(directory, 'invalid-publish.docx');
+    const operations = join(directory, 'publish-verify.jsonl');
+    const original = await readFile(live);
+
+    await writeFile(operations, `${JSON.stringify({ op: 'replaceText', loc: 'p0', text: 'Requested text.' })}\n`);
+
+    for (const text of ['Anchor.', 'Different text.']) {
+      await writeFixture(candidate, text, 'Outside.');
+      const result = await runCli('word', 'publish', live, candidate, '--ops', operations, '--direct');
+
+      expect(result.code).toBe(4);
+      expect(result.stdout).toContain('"check": "planned-result"');
+      expect(result.stderr).toContain('error[VERIFY_FAILED]');
+      expect(await readFile(live)).toEqual(original);
+    }
+  }, 20_000);
+
+  test.skipIf(process.platform !== 'win32')('publish replays copy operations against the supplied source before the Windows handoff', async () => {
+    const live = join(directory, 'copy-live.docx');
+    const candidate = join(directory, 'copy-candidate.docx');
+    const operations = join(directory, 'copy-ops.jsonl');
+
+    await writeFixture(live, 'Original anchor.');
+    await writeFile(operations, `${JSON.stringify({ op: 'copyBlocks', from: 'p0', after: 'p0' })}\n`);
+    const original = await readFile(live);
+
+    const patch = await runCli('patch', live, operations, '--source', newPath, '--direct', '--author', 'Patch Author', '-o', candidate);
+
+    expect(patch.code).toBe(0);
+
+    const wrongSource = await runCli('word', 'publish', live, candidate, '--ops', operations, '--source', oldPath, '--direct');
+
+    expect(wrongSource.code).toBe(4);
+    expect(wrongSource.stdout).toContain('"check": "planned-result"');
+    expect(await readFile(live)).toEqual(original);
+
+    const publish = await runCli('word', 'publish', live, candidate, '--ops', operations, '--source', newPath, '--direct');
+
+    expect(publish.code).toBe(0);
+    expect(publish.stdout).toContain('"action": "replaced"');
+    expect(await readFile(live)).toEqual(await readFile(candidate));
+  }, 20_000);
 });

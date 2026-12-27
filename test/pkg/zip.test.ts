@@ -309,20 +309,39 @@ describe('ZIP package', () => {
     expectDocxError(() => ZipArchive.read(multiDisk), 'UNSUPPORTED_ZIP');
   });
 
-  test('writing never mutates the caller\'s input bytes, including Node Buffers', () => {
-    const fixture = buildZip([
-      { name: 'changed.xml', data: encoder.encode('<a/>'), descriptor: true },
-      { name: 'kept.xml', data: encoder.encode('<b/>') },
-    ]);
+  test('writing never mutates input Buffer bytes across replacements, removals, and additions', () => {
+    for (let trial = 1; trial <= 8; trial += 1) {
+      const count = (trial % 4) + 1;
 
-    const input = Buffer.from(fixture.bytes);
-    const before = Buffer.from(input);
-    const archive = ZipArchive.read(input);
+      const entries = Array.from({ length: count }, (_, index): FixtureEntry => ({
+        name: `part-${index}.bin`,
+        data: encoder.encode(`before-${trial}-${index}`),
+        method: index % 2 === 0 ? 0 : 8,
+        descriptor: index === 0 && trial % 2 === 0,
+      }));
 
-    const output = writeZip(archive, new Map([['changed.xml', encoder.encode('<changed/>')], ['added.xml', encoder.encode('<c/>')]]));
+      const input = Buffer.from(buildZip(entries).bytes);
+      const before = Buffer.from(input);
+      const archive = ZipArchive.read(input);
 
-    expect(Buffer.compare(input, before)).toBe(0);
-    expect(ZipArchive.read(output).data('changed.xml')).toEqual(encoder.encode('<changed/>'));
-    expect(ZipArchive.read(output).data('kept.xml')).toEqual(encoder.encode('<b/>'));
+      const changes = new Map<string, Uint8Array | null>([
+        ['part-0.bin', encoder.encode(`after-${trial}`)],
+        [`added-${trial}.bin`, encoder.encode(`new-${trial}`)],
+      ]);
+
+      if (count > 1) changes.set(`part-${count - 1}.bin`, null);
+
+      const output = ZipArchive.read(writeZip(archive, changes));
+
+      expect(Buffer.compare(input, before)).toBe(0);
+      expect(output.data('part-0.bin')).toEqual(encoder.encode(`after-${trial}`));
+      expect(output.data(`added-${trial}.bin`)).toEqual(encoder.encode(`new-${trial}`));
+
+      for (let index = 1; index < count - 1; index += 1) {
+        expect(output.data(`part-${index}.bin`)).toEqual(encoder.encode(`before-${trial}-${index}`));
+      }
+
+      if (count > 1) expect(output.get(`part-${count - 1}.bin`)).toBeUndefined();
+    }
   });
 });

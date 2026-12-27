@@ -116,6 +116,23 @@ describe('Word COM apply mapping', () => {
     expect(plan.operations).toEqual([{ op: 'replaceText', loc: 'p0', text: 'After 2', paragraphIndex: 4 }]);
   });
 
+  test('maps body paragraphs after every generated table row past all end-of-row marks', () => {
+    for (let prefixCount = 0; prefixCount <= 2; prefixCount += 1) {
+      for (let rowCount = 1; rowCount <= 5; rowCount += 1) {
+        const before = Array.from({ length: prefixCount }, (_, index) => paragraph(`Before ${index}`)).join('');
+        const rows = Array.from({ length: rowCount }, (_, index) => [`Left ${index}`, `Right ${index}`]);
+        const target = model(`${before}${table(rows)}${paragraph('After')}`);
+        const plan = planComApply(target, [{ op: 'replaceText', loc: `p${prefixCount}`, text: 'After edited' }], true);
+
+        expect(plan.operations[0]).toMatchObject({
+          op: 'replaceText',
+          loc: `p${prefixCount}`,
+          paragraphIndex: prefixCount + rowCount * 3,
+        });
+      }
+    }
+  });
+
   test('maps row, cell, paragraph insertion, and find-based text operations', () => {
     const target = model(BODY);
 

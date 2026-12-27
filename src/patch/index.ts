@@ -55,7 +55,7 @@ function assertSupported(op: Op): void {
 export function applyOps(target: DocModel, ops: readonly Op[], context: PatchContext, source: DocModel | undefined): PatchResult {
   for (const op of ops) assertSupported(op);
 
-  const session = new PatchSession(target);
+  const session = new PatchSession(target, ops);
   const appliedByIndex = new Map<number, AppliedOp>();
 
   for (const applied of applyTextOps(target, ops, context, session)) appliedByIndex.set(applied.index, applied);

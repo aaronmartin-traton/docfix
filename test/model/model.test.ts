@@ -52,6 +52,26 @@ describe('DOCX model', () => {
     expect(paragraph.text('accepted')).toBe('A');
   });
 
+  test('composes accepted and original visibility through every nested revision pair', () => {
+    const kinds = ['ins', 'del', 'moveFrom', 'moveTo'] as const;
+
+    for (const outer of kinds) {
+      for (const inner of kinds) {
+        const text = inner === 'del' || inner === 'moveFrom' ? '<w:delText>X</w:delText>' : '<w:t>X</w:t>';
+        const body = `<w:p><w:${outer} w:id="1" w:author="Ada"><w:${inner} w:id="2" w:author="Bob"><w:r>${text}</w:r></w:${inner}></w:${outer}></w:p>`;
+        const result = model(new Map([['word/document.xml', document(body)]]));
+        const paragraph = result.block('p0');
+        const hiddenInAccepted = [outer, inner].some((kind) => kind === 'del' || kind === 'moveFrom');
+        const hiddenInOriginal = [outer, inner].some((kind) => kind === 'ins' || kind === 'moveTo');
+
+        if (paragraph?.kind !== 'p') throw new Error('Expected a paragraph block');
+
+        expect(paragraph.text('accepted')).toBe(hiddenInAccepted ? '' : 'X');
+        expect(paragraph.text('original')).toBe(hiddenInOriginal ? '' : 'X');
+      }
+    }
+  });
+
   test('locates tables, nested tables, merged cells, row revisions, and linked stories', () => {
     const rels = `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="h1" Type="${R}/header" Target="header1.xml"/><Relationship Id="f1" Type="${R}/footer" Target="footer1.xml"/><Relationship Id="fn" Type="${R}/footnotes" Target="footnotes.xml"/></Relationships>`;
     const body = '<w:p><w:r><w:t>before</w:t></w:r></w:p><w:tbl><w:tblGrid><w:gridCol w:w="1000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:trPr><w:ins w:id="10" w:author="Ada"/></w:trPr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>outer</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>inner</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:tc><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t>next</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr><w:headerReference w:type="default" r:id="h1"/><w:footerReference w:type="first" r:id="f1"/><w:pgSz w:w="12240" w:h="15840" w:orient="portrait"/><w:pgMar w:top="1440" w:bottom="1440" w:left="1440" w:right="1440" w:header="720" w:footer="720"/></w:sectPr>';

@@ -1,7 +1,12 @@
 import type { DocModel, View } from '../model/types.ts';
 import type { Profile, Requirement } from '../profiles/types.ts';
-import type { HunkDraft } from './types.ts';
+import type { GuardFinding, HunkDraft } from './types.ts';
 import { wordDiff } from './words.ts';
+
+interface RequirementDiff {
+  readonly hunks: HunkDraft[];
+  readonly findings: GuardFinding[];
+}
 
 function requirementText(requirement: Requirement, view: View): string {
   return requirement.text(view);
@@ -72,26 +77,67 @@ function tokenAdvanced(oldRequirement: Requirement, newRequirement: Requirement,
   return oldToken !== newToken || newToken === currentTw;
 }
 
-export function diffRequirements(oldModel: DocModel, newModel: DocModel, profile: Profile, view: View): HunkDraft[] {
+export function diffRequirements(oldModel: DocModel, newModel: DocModel, profile: Profile, view: View): RequirementDiff {
   const oldRequirements = profile.requirements(oldModel, view);
   const newRequirements = profile.requirements(newModel, view);
-  const newById = new Map<string, Requirement>();
-  const oldIds = new Set<string>();
+  const groupKey = (requirement: Requirement): string => `${requirement.context}\u0000${requirement.id}`;
+  const oldGroups = new Map<string, Requirement[]>();
+  const newGroups = new Map<string, Requirement[]>();
 
-  for (const requirement of newRequirements) newById.set(requirement.id, requirement);
+  for (const requirement of oldRequirements) {
+    const key = groupKey(requirement);
+    const group = oldGroups.get(key);
 
-  for (const requirement of oldRequirements) oldIds.add(requirement.id);
+    if (group) group.push(requirement);
+    else oldGroups.set(key, [requirement]);
+  }
+
+  for (const requirement of newRequirements) {
+    const key = groupKey(requirement);
+    const group = newGroups.get(key);
+
+    if (group) group.push(requirement);
+    else newGroups.set(key, [requirement]);
+  }
 
   const currentTw = currentTwToken(newRequirements);
   const hunks: HunkDraft[] = [];
+  const findings: GuardFinding[] = [];
+  const keys = new Set([...oldGroups.keys(), ...newGroups.keys()]);
 
-  for (const oldRequirement of oldRequirements) {
-    const newRequirement = newById.get(oldRequirement.id);
+  for (const key of keys) {
+    const oldGroup = oldGroups.get(key) ?? [];
+    const newGroup = newGroups.get(key) ?? [];
+    const exemplar = oldGroup[0] ?? newGroup[0];
 
-    if (newRequirement === undefined) {
-      hunks.push(draft('removed', oldRequirement.id, oldRequirement, undefined, view));
+    if (exemplar === undefined) continue;
+
+    if (oldGroup.length === 0) {
+      for (const requirement of newGroup) hunks.push(draft('added', requirement.id, undefined, requirement, view));
       continue;
     }
+
+    if (newGroup.length === 0) {
+      for (const requirement of oldGroup) hunks.push(draft('removed', requirement.id, requirement, undefined, view));
+      continue;
+    }
+
+    if (oldGroup.length !== 1 || newGroup.length !== 1) {
+      const oldLocs = oldGroup.map((requirement) => requirement.startLoc).join(', ');
+      const newLocs = newGroup.map((requirement) => requirement.startLoc).join(', ');
+
+      findings.push({
+        code: 'REQUIREMENT_MATCH_AMBIGUOUS',
+        severity: 'warning',
+        message: `Requirement ${exemplar.id} has ambiguous ${exemplar.context} matches (A: ${oldLocs}; B: ${newLocs}); no requirement pairing was reported.`,
+      });
+      continue;
+    }
+
+    const oldRequirement = oldGroup[0];
+    const newRequirement = newGroup[0];
+
+    if (oldRequirement === undefined || newRequirement === undefined) continue;
 
     const oldText = requirementText(oldRequirement, view);
     const newText = requirementText(newRequirement, view);
@@ -103,7 +149,5 @@ export function diffRequirements(oldModel: DocModel, newModel: DocModel, profile
     hunks.push(draft('changed', oldRequirement.id, oldRequirement, newRequirement, view, notes));
   }
 
-  for (const newRequirement of newRequirements) if (!oldIds.has(newRequirement.id)) hunks.push(draft('added', newRequirement.id, undefined, newRequirement, view));
-
-  return hunks;
+  return { hunks, findings };
 }

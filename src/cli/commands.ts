@@ -35,7 +35,7 @@ Usage:
   docxtool word status <DOC>
   docxtool word save <DOC>
   docxtool word snapshot <DOC> -o OUT.docx [--strict]
-  docxtool word publish <DOC> <PATCHED> [--ops OPS] [--if-open fail|close]
+  docxtool word publish <DOC> <PATCHED> [--ops OPS [--source B] [--direct]] [--if-open fail|close]
   docxtool word apply <DOC> <OPS> [--direct] [--author NAME]
   docxtool word fields <DOC> [--dry-run]
 
@@ -415,7 +415,7 @@ async function runWordPublish(args: CliArgs): Promise<number> {
   const patchedSpec = args.sources[1];
 
   if (docSpec === undefined || patchedSpec === undefined) {
-    throw new DocxError('USAGE', 'Usage: docxtool word publish <DOC> <PATCHED> [--ops OPS] [--if-open fail|close].');
+    throw new DocxError('USAGE', 'Usage: docxtool word publish <DOC> <PATCHED> [--ops OPS [--source B] [--direct]] [--if-open fail|close].');
   }
 
   const input = await loadModelSource(docSpec);
@@ -425,6 +425,7 @@ async function runWordPublish(args: CliArgs): Promise<number> {
 
   const profile = selectedProfile('auto', input.model, 'accepted', patched.model);
   const ops = args.opsPath === undefined ? undefined : await readOperationFile(args.opsPath);
+  const source = args.source === undefined ? undefined : (await loadModelSource(args.source)).model;
   const author = await resolveAuthor(args.author);
 
   const outcome = await wordPublish({
@@ -433,9 +434,10 @@ async function runWordPublish(args: CliArgs): Promise<number> {
     inputBytes: input.bytes,
     patchedBytes: patched.bytes,
     ops,
+    source,
     profile,
     ifOpen: args.ifOpen,
-    context: { author: author.author, initials: author.initials, date: isoNow(), tracked: true },
+    context: { author: author.author, initials: author.initials, date: isoNow(), tracked: args.tracked },
   });
 
   if (!outcome.verified) return finishVerification(outcome.report);

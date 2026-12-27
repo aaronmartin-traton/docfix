@@ -491,12 +491,8 @@ function expandedSelection(diff: DiffResult, a: DocModel, b: DocModel, hunkIds: 
   }
 
   const profile = getProfile(diff.profile);
-  const aRequirements = new Map<string, RequirementRange>();
-  const bRequirements = new Map<string, RequirementRange>();
-
-  for (const requirement of profile.requirements(a, diff.view)) aRequirements.set(requirement.id, requirement);
-
-  for (const requirement of profile.requirements(b, diff.view)) bRequirements.set(requirement.id, requirement);
+  const aRequirements = profile.requirements(a, diff.view);
+  const bRequirements = profile.requirements(b, diff.view);
 
   const selectedRequirements: Hunk[] = [];
 
@@ -504,8 +500,14 @@ function expandedSelection(diff: DiffResult, a: DocModel, b: DocModel, hunkIds: 
   const emptyRequirements: Hunk[] = [];
 
   for (const requirementHunk of selectedRequirements) {
-    const oldRange = requirementHunk.key === undefined ? undefined : aRequirements.get(requirementHunk.key);
-    const newRange = requirementHunk.key === undefined ? undefined : bRequirements.get(requirementHunk.key);
+    const oldRange = requirementHunk.key === undefined || requirementHunk.oldLoc === undefined
+      ? undefined
+      : aRequirements.find((requirement) => requirement.id === requirementHunk.key && requirement.startLoc === requirementHunk.oldLoc);
+
+    const newRange = requirementHunk.key === undefined || requirementHunk.newLoc === undefined
+      ? undefined
+      : bRequirements.find((requirement) => requirement.id === requirementHunk.key && requirement.startLoc === requirementHunk.newLoc);
+
     let matched = false;
 
     for (const hunk of diff.hunks) {

@@ -59,6 +59,7 @@ export interface WordPublishRequest {
   readonly inputBytes: Uint8Array;
   readonly patchedBytes: Uint8Array;
   readonly ops: readonly Op[] | undefined;
+  readonly source?: DocModel | undefined;
   readonly profile: Profile;
   readonly ifOpen: 'fail' | 'close';
   readonly context: PatchContext;
@@ -152,7 +153,7 @@ export async function wordPublish(request: WordPublishRequest): Promise<WordPubl
   const report = verifyPublish(
     loadModel(DocxPackage.open(request.inputBytes)),
     loadModel(DocxPackage.open(request.patchedBytes)),
-    request.ops, request.profile, request.context,
+    request.ops, request.profile, request.context, request.source,
   );
 
   if (report.status !== 'PASS') return { verified: false, report };

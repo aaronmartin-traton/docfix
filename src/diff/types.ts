@@ -62,7 +62,7 @@ export interface DocSummary {
 export type GuardSeverity = 'error' | 'warning';
 
 export interface GuardFinding {
-  readonly code: 'IDENTITY_MISMATCH' | 'FIELD_STALE' | 'METADATA_CHANGED' | 'LABEL_CHANGED' | 'CUSTOMXML_CHANGED';
+  readonly code: 'IDENTITY_MISMATCH' | 'FIELD_STALE' | 'METADATA_CHANGED' | 'LABEL_CHANGED' | 'CUSTOMXML_CHANGED' | 'REQUIREMENT_MATCH_AMBIGUOUS';
   readonly severity: GuardSeverity;
   readonly message: string;
 }

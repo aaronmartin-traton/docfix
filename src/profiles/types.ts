@@ -3,6 +3,7 @@ import type { DocModel, Row, Table, View } from '../model/types.ts';
 export interface Requirement {
   readonly id: string;
   readonly variant: string | undefined;
+  readonly context: 'body' | 'table';
   readonly startLoc: string;
   readonly endLoc: string;
   readonly lastModified: string | undefined;

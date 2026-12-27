@@ -108,8 +108,9 @@ function withIds(drafts: readonly HunkDraft[]): Hunk[] {
 export function diffModels(a: DocModel, b: DocModel, profile: Profile, view: View, labelA: string, labelB: string): DiffResult {
   const storyHunks = collapseParagraphRuns(pairMoves(diffStories(a, b, profile, view)));
   const drafts: HunkDraft[] = [...storyHunks];
+  const requirementDiff = diffRequirements(a, b, profile, view);
 
-  for (const hunk of diffRequirements(a, b, profile, view)) drafts.push(hunk);
+  drafts.push(...requirementDiff.hunks);
 
   for (const hunk of diffComments(a, b)) drafts.push(hunk);
 
@@ -131,6 +132,6 @@ export function diffModels(a: DocModel, b: DocModel, profile: Profile, view: Vie
     identityA: profile.identity(a),
     identityB: profile.identity(b),
     hunks: withIds(drafts),
-    guard: runGuard(a, b, profile),
+    guard: [...runGuard(a, b, profile), ...requirementDiff.findings],
   };
 }

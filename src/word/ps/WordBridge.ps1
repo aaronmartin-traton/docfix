@@ -32,7 +32,6 @@ $script:rpcRejections = 0
 $script:cleanupFailures = [System.Collections.Generic.List[string]]::new()
 $script:pidFilePath = ''
 $script:pidFileWritten = $false
-$script:preexistingWordPids = @()
 
 if (-not [string]::IsNullOrWhiteSpace($PidFile)) {
     try {
@@ -152,14 +151,14 @@ function Get-PropertyOrNull {
 }
 
 function Get-WordProcessIdForApplication {
-    param($Application)
+    param($Application, [switch]$RequireWindow)
     $processes = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue)
     if ($processes.Count -eq 0) {
         return 0
     }
     # One WINWORD process is the common case and needs no window lookup (Application.Hwnd and the
     # P/Invoke compile together cost seconds on every command).
-    if ($processes.Count -eq 1) {
+    if (-not $RequireWindow -and $processes.Count -eq 1) {
         return [int]$processes[0].Id
     }
     $candidate = 0
@@ -230,7 +229,6 @@ function Initialize-WordApplication {
     }
 
     $before = @(Get-WinwordProcessIds)
-    $script:preexistingWordPids = $before
     try {
         $script:app = New-Object -ComObject Word.Application
     }
@@ -238,33 +236,22 @@ function Initialize-WordApplication {
         $script:app = $null
         Throw-WordError ("Could not start Word: {0}" -f $_.Exception.Message) 'WORD_UNAVAILABLE'
     }
-    $script:ownedWord = $true
 
-    $detected = Get-WordProcessIdForApplication $script:app
-    if ($detected -gt 0 -and $before -contains $detected) {
-        # New-Object returned the already-running instance; it is not ours.
-        $script:ownedWord = $false
-        $script:wordProcessId = $detected
+    # Process counts cannot prove that the window belongs to this COM application.
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $detected = Get-WordProcessIdForApplication $script:app -RequireWindow
+        if ($detected -gt 0) { break }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $deadline)
+
+    if ($detected -le 0) {
+        Throw-WordError 'Could not identify the WINWORD process for this command.' 'WORD_UNAVAILABLE'
+    }
+    $script:wordProcessId = $detected
+    if ($before -contains $detected) {
         Initialize-WordState
         return
-    }
-    if ($detected -gt 0) {
-        $script:wordProcessId = $detected
-    }
-
-    $deadline = [DateTime]::UtcNow.AddSeconds(20)
-    while ([DateTime]::UtcNow -lt $deadline -and $script:wordProcessId -eq 0) {
-        $newIds = @(Get-WinwordProcessIds | Where-Object { $before -notcontains $_ })
-        if ($newIds.Count -eq 1) {
-            $script:wordProcessId = [int]$newIds[0]
-        }
-        if ($script:wordProcessId -eq 0) {
-            Start-Sleep -Milliseconds 100
-        }
-    }
-
-    if ($script:wordProcessId -eq 0) {
-        Throw-WordError 'Could not identify the WINWORD process created for this command.' 'WORD_UNAVAILABLE'
     }
 
     $process = Get-Process -Id $script:wordProcessId -ErrorAction Stop
@@ -272,6 +259,7 @@ function Initialize-WordApplication {
         Throw-WordError ("Process {0} is not WINWORD." -f $script:wordProcessId) 'WORD_UNAVAILABLE'
     }
     $script:wordStartTicks = $process.StartTime.ToUniversalTime().Ticks
+    $script:ownedWord = $true
     if (-not [string]::IsNullOrWhiteSpace($PidFile)) {
         try {
             $pidPath = [IO.Path]::GetFullPath($PidFile)
@@ -363,7 +351,7 @@ function Restore-WordState {
 }
 
 function Get-OwnedWordProcess {
-    if ($script:wordProcessId -le 0) {
+    if ($script:wordProcessId -le 0 -or $script:wordStartTicks -le 0) {
         return $null
     }
     $process = Get-Process -Id $script:wordProcessId -ErrorAction SilentlyContinue
@@ -371,7 +359,7 @@ function Get-OwnedWordProcess {
         return $null
     }
     # A reused PID belongs to someone else; only the process recorded at start is owned.
-    if ($script:wordStartTicks -ne 0 -and $process.StartTime.ToUniversalTime().Ticks -ne $script:wordStartTicks) {
+    if ($process.StartTime.ToUniversalTime().Ticks -ne $script:wordStartTicks) {
         return $null
     }
     return $process
@@ -381,7 +369,7 @@ function Close-WordApplication {
     if ($null -eq $script:app) {
         return
     }
-    if ($script:ownedWord) {
+    if ($script:ownedWord -and $null -ne (Get-OwnedWordProcess)) {
         try {
             $saveChanges = [object]0
             $originalFormat = [object]0

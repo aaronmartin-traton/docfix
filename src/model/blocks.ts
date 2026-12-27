@@ -1,5 +1,5 @@
 import type { Relationship } from '../pkg/opc.ts';
-import type { Block, Cell, Paragraph, Row, StoryKind, Table, View } from './types.ts';
+import type { Block, Cell, Paragraph, RevisionMark, Row, StoryKind, Table, View } from './types.ts';
 import { NS, type XmlElement } from '../xml/index.ts';
 import { AtomBuilder, paragraphMarkRevision, revisionMark } from './atoms.ts';
 import { CommentRanges } from './comments.ts';
@@ -22,16 +22,23 @@ function numberValue(element: XmlElement | undefined, name: string): number | un
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+function excludedFromView(revision: RevisionMark | undefined, view: View): boolean {
+  while (revision !== undefined) {
+    if (view === 'accepted' && (revision.kind === 'del' || revision.kind === 'moveFrom')) return true;
+
+    if (view === 'original' && (revision.kind === 'ins' || revision.kind === 'moveTo')) return true;
+    revision = revision.within;
+  }
+
+  return false;
+}
+
 function pText(atoms: readonly import('./types.ts').Atom[], view: View): string {
   let result = '';
 
   for (const atom of atoms) {
-    if (atom.inField === 'instr') continue;
+    if (atom.inField === 'instr' || excludedFromView(atom.revision, view)) continue;
 
-    if (view === 'accepted' && (atom.revision?.kind === 'del' || atom.revision?.kind === 'moveFrom')) continue;
-
-    // Text deleted inside another author's insertion (`w:ins` > `w:del`) never existed in the original.
-    if (view === 'original' && (atom.revision?.kind === 'ins' || atom.revision?.kind === 'moveTo' || atom.revision?.within?.kind === 'ins' || atom.revision?.within?.kind === 'moveTo')) continue;
     result += atom.text;
   }
 

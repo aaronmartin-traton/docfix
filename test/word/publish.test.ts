@@ -3,10 +3,15 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DocxError } from '../../src/errors.ts';
+import { loadModel } from '../../src/model/index.ts';
+import { applyOps } from '../../src/patch/index.ts';
+import { DocxPackage } from '../../src/pkg/package.ts';
+import type { Op } from '../../src/plan/types.ts';
 import type { WordStatus } from '../../src/word/types.ts';
-import { planPublish, publishDocument, replaceFileAtomically } from '../../src/word/publish.ts';
+import { planPublish, publishDocument, replaceFileAtomically, verifyPublish } from '../../src/word/publish.ts';
 import { wordPublish } from '../../src/word/index.ts';
 import generic from '../../src/profiles/generic.ts';
+import { NS } from '../../src/xml/index.ts';
 import { buildDocx } from '../support/docx.ts';
 
 function status(overrides: Partial<WordStatus>): WordStatus {
@@ -73,6 +78,22 @@ describe('publish planning', () => {
     expect(planPublish(status({ open: true, saved: false }))).toEqual({ error: 'WORD_DOC_DIRTY' });
     expect(planPublish(status({ open: true, saved: false }), 'close')).toBe('save-close-replace-reopen');
   });
+});
+
+test.each([
+  { op: 'replaceText', loc: 'p0', text: 'Expected change.' },
+  { op: 'addComment', loc: 'p0', text: 'Expected comment.' },
+] satisfies Op[])('publish replays a patch built by a different author at an earlier time: $op', (op) => {
+  const document = `<w:document xmlns:w="${NS.w}"><w:body><w:p><w:r><w:t>Original text.</w:t></w:r></w:p></w:body></w:document>`;
+  const input = loadModel(DocxPackage.open(buildDocx(new Map([['word/document.xml', document]]))));
+  const originalContext = { author: 'Patch Author', initials: 'PA', date: '2026-01-01T00:00:00Z', tracked: true };
+  const publishContext = { author: 'Publisher', initials: 'P', date: '2026-02-01T00:00:00Z', tracked: true };
+  const expected = applyOps(input, [op], originalContext, undefined);
+  const patched = loadModel(DocxPackage.open(expected.bytes));
+
+  const report = verifyPublish(input, patched, [op], generic, publishContext);
+
+  expect(report).toEqual({ status: 'PASS', violations: [], warnings: [] });
 });
 
 describe.skipIf(process.platform !== 'win32')('guarded Windows publish', () => {

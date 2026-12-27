@@ -265,18 +265,23 @@ describe('AE requirement table normalization', () => {
     expect(secondResult.splices).toHaveLength(0);
   });
 
-  test('normalizing bare tables twice produces no additional changes (idempotence)', () => {
-    const original = bareRequirementsDoc();
-    const first = normalizeAndReload(original);
-    const firstMain = first.pkg.bytes(first.pkg.mainPart);
+  test('normalization is idempotent across missing, automatic, reordered, and explicit widths', () => {
+    const widths = [
+      undefined,
+      `<w:tblW w:type="auto" w:w="5000"/>`,
+      `<w:tblW w:w='5000' w:custom='retain' w:type='auto'/>`,
+      `<w:tblW w:w="7200" w:type="dxa"/>`,
+    ];
 
-    // Rebuild a full ZIP with the normalized main part, then normalize again.
-    const firstZip = zipWithMainPart(original, firstMain);
-    const second = normalizeAndReload(firstZip);
-    const secondMain = second.pkg.bytes(second.pkg.mainPart);
+    for (const width of widths) {
+      const original = widthVariantDoc(width);
+      const first = normalizeMainPart(original);
+      const second = normalizeMainPart(zipWithMainPart(original, first.mainBytes));
 
-    // The second normalization should produce no changes.
-    expect(new TextDecoder().decode(secondMain)).toBe(new TextDecoder().decode(firstMain));
+      expect(second.report.changed).toBe(false);
+      expect(second.splices).toHaveLength(0);
+      expect(second.mainBytes).toEqual(first.mainBytes);
+    }
   });
 
   test('normalization skips multi-row tables (not requirement tables)', () => {

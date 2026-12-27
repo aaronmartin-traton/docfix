@@ -1,41 +1,48 @@
+import { NS } from './namespaces.ts';
 import { parseXml } from './parse.ts';
-import type { XmlElement } from './types.ts';
+import type { XmlAttr, XmlElement } from './types.ts';
 
-/** Attributes Word renumbers or regenerates on every save without any content meaning. */
-function isVolatileAttribute(name: string, local: string): boolean {
-  return name === 'xmlns'
-    || name.startsWith('xmlns:')
-    || local === 'Ignorable'
-    || local === 'paraId'
-    || local === 'textId'
-    || local.startsWith('rsid');
+function ignoredAttribute(attr: XmlAttr): boolean {
+  return attr.name === 'xmlns'
+    || attr.name.startsWith('xmlns:')
+    || (attr.ns === NS.w && attr.local.startsWith('rsid'))
+    || (attr.ns === NS.w14 && (attr.local === 'paraId' || attr.local === 'textId'));
 }
 
-function canonicalElement(element: XmlElement): string {
+function canonicalElement(element: XmlElement, tokens: string[], preserveSpace: boolean): void {
   const attrs = element.attrs
-    .filter((attr) => !isVolatileAttribute(attr.name, attr.local))
-    .map((attr) => `${attr.ns}|${attr.local}=${attr.value}`)
-    .sort()
-    .join(' ');
+    .filter((attr) => !ignoredAttribute(attr))
+    .map((attr) => JSON.stringify([attr.ns, attr.local, attr.value]))
+    .sort();
 
-  let children = '';
+  const space = element.attr('http://www.w3.org/XML/1998/namespace', 'space');
+  const preserve = space === 'preserve' || (space !== 'default' && preserveSpace);
+
+  tokens.push(JSON.stringify([element.ns, element.local, attrs]));
 
   for (const child of element.children) {
-    if (child.kind === 'element') children += canonicalElement(child);
-    else if (child.value.trim().length > 0) children += child.value;
+    if (child.kind === 'element') canonicalElement(child, tokens, preserve);
+    else if (preserve || element.ns !== NS.w || !/^[\t\n\r ]*$/u.test(child.value)
+      || element.local === 't' || element.local === 'delText' || element.local === 'instrText' || element.local === 'delInstrText') {
+      tokens.push(JSON.stringify(child.value));
+    }
   }
 
-  return `<${element.ns}|${element.local} ${attrs}>${children}</>`;
+  tokens.push(']');
 }
 
 /**
- * A serialization-independent form of an XML part: namespace prefixes and declarations, attribute
- * order, indentation between elements, and Word's rsid/paraId bookkeeping do not affect it.
+ * Compares expanded names, attributes and text without encoding collisions. Ignores ordinary
+ * Word markup indentation and namespaced revision IDs, not arbitrary custom XML whitespace.
  * Returns undefined when the bytes are not well-formed XML.
  */
 export function canonicalXml(bytes: Uint8Array): string | undefined {
   try {
-    return canonicalElement(parseXml(bytes).root);
+    const tokens: string[] = [];
+
+    canonicalElement(parseXml(bytes).root, tokens, false);
+
+    return tokens.join('');
   } catch {
     return undefined;
   }

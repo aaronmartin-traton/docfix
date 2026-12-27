@@ -1,5 +1,7 @@
 import { DocxError } from '../errors.ts';
 import type { DocModel } from '../model/types.ts';
+import { formatOps } from '../plan/format.ts';
+import type { Op } from '../plan/types.ts';
 import { writeZip } from '../pkg/zip.ts';
 import { NS, applySplices, escapeAttr, parseXml, type Splice, type XmlElement } from '../xml/index.ts';
 
@@ -72,8 +74,10 @@ export class PatchSession {
   private nextAnnotation = 0;
   private nextBookmark = 0;
   private sequence = 0;
+  private hexIdSeed: string | undefined;
+  private nextHexId = 0;
 
-  constructor(target: DocModel) {
+  constructor(target: DocModel, private readonly ops: readonly Op[] = []) {
     this.target = target;
     this.pkg = target.pkg;
     this.scanIds();
@@ -304,14 +308,18 @@ export class PatchSession {
 
 
   private allocateHexId(): string {
-    const bytes = new Uint32Array(1);
+    // Replay the same generated identifiers without reusing IDs already in the document.
+    this.hexIdSeed ??= new Bun.CryptoHasher('sha256')
+      .update(this.pkg.sha256(this.pkg.mainPart))
+      .update(formatOps(this.ops))
+      .digest('hex');
 
     for (;;) {
-      crypto.getRandomValues(bytes);
-      const sample = bytes.at(0);
+      const sample = new Bun.CryptoHasher('sha256').update(this.hexIdSeed).update(String(this.nextHexId)).digest();
+      const value = sample.readUInt32LE(0) & 0x7fffffff;
+      this.nextHexId += 1;
 
-      if (sample === undefined) continue;
-      const value = sample & 0x7fffffff;
+      if (value === 0) continue;
       const id = value.toString(16).padStart(8, '0');
 
       if (!this.w14Ids.has(id)) {

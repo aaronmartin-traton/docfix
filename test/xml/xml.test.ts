@@ -185,16 +185,37 @@ describe('XML output helpers', () => {
 describe('canonicalXml', () => {
   const canon = (xml: string): string | undefined => canonicalXml(encoder.encode(xml));
 
-  test('ignores prefixes, attribute order, indentation and Word bookkeeping', () => {
-    const word = '<w:p xmlns:w="urn:w" w:rsidR="00A1" w:b="1" w:i="2">\n  <w:t> x </w:t>\n</w:p>';
-    const other = '<q:p xmlns:q="urn:w" q:i="2" q:rsidR="00FF" q:b="1"><q:t> x </q:t></q:p>';
+  test('ignores namespace prefixes, attribute order, indentation and Word bookkeeping', () => {
+    for (let index = 0; index < 8; index += 1) {
+      const word = `<w:p xmlns:w="${NS.w}" w:rsidR="${index.toString(16)}" w:b="1" w:i="2">\n  <w:t> x </w:t>\n</w:p>`;
+      const other = `<q:p xmlns:q="${NS.w}" q:i="2" q:rsidR="${(index + 99).toString(16)}" q:b="1"><q:t> x </q:t></q:p>`;
 
-    expect(canon(word)).toBe(canon(other));
+      expect(canon(word)).toBe(canon(other));
+    }
   });
 
   test('distinguishes text and attribute value changes', () => {
     expect(canon('<a xmlns="urn:w"><b>one</b></a>')).not.toBe(canon('<a xmlns="urn:w"><b>two</b></a>'));
     expect(canon('<a xmlns="urn:w" k="1"/>')).not.toBe(canon('<a xmlns="urn:w" k="2"/>'));
     expect(canon('not xml <')).toBeUndefined();
+  });
+
+  test('does not equate embedded markup, whitespace, or custom IDs with serialization noise', () => {
+    const pairs = [
+      ['<a x="1 |y=2"/>', '<a x="1" y="2"/>'],
+      ['<a>&lt;|b &gt;&lt;/&gt;</a>', '<a><b/></a>'],
+      ['<a><b/> <c/></a>', '<a><b/><c/></a>'],
+      ['<a paraId="1"/>', '<a paraId="2"/>'],
+      [`<w:t xmlns:w="${NS.w}"> </w:t>`, `<w:t xmlns:w="${NS.w}"/>`],
+    ] as const;
+
+    for (const [before, after] of pairs) {
+      const beforeKey = canon(before);
+      const afterKey = canon(after);
+
+      expect(beforeKey).not.toBeUndefined();
+      expect(afterKey).not.toBeUndefined();
+      expect(beforeKey).not.toBe(afterKey);
+    }
   });
 });

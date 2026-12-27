@@ -73,6 +73,15 @@ test.skipIf(process.platform !== 'win32')('cleanup stops only the owned Word pro
 test.skipIf(process.platform !== 'win32')('cleanup never stops a process that reused the recorded PID', async () => {
   const report = await runHarness(`$script:alive[100] = New-FakeWord 100 ($started.AddHours(1))\nClose-WordApplication\n${REPORT}`);
 
+  expect(report.quits).toBe(0);
+  expect(report.stopped).toEqual([]);
+  expect(report.alive).toEqual([100, 200]);
+});
+
+test.skipIf(process.platform !== 'win32')('cleanup leaves an application alone without a recorded start time', async () => {
+  const report = await runHarness(`$script:wordStartTicks = 0\nClose-WordApplication\n${REPORT}`);
+
+  expect(report.quits).toBe(0);
   expect(report.stopped).toEqual([]);
   expect(report.alive).toEqual([100, 200]);
 });

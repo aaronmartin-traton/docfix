@@ -249,14 +249,16 @@ export function parseArgs(argv: readonly string[]): CliArgs {
 
   if (hunks !== undefined && command !== 'plan') throw new DocxError('USAGE', '--hunks is only valid with plan.');
 
-  if (source !== undefined && command !== 'patch') throw new DocxError('USAGE', '--source is only valid with patch.');
+  if (source !== undefined && command !== 'patch' && !(wordPublish && opsPath !== undefined)) {
+    throw new DocxError('USAGE', '--source requires patch or word publish with --ops.');
+  }
 
   if (opsPath !== undefined && command !== 'verify' && !wordPublish) {
     throw new DocxError('USAGE', '--ops is only valid with verify or word publish.');
   }
 
-  if ((direct || trackedOption) && command !== 'patch' && !wordApply) {
-    throw new DocxError('USAGE', '--direct and --tracked are only valid with patch or word apply.');
+  if ((direct || trackedOption) && command !== 'patch' && !wordApply && !(wordPublish && opsPath !== undefined)) {
+    throw new DocxError('USAGE', '--direct and --tracked require patch, word apply, or word publish with --ops.');
   }
 
   if (dryRun && command !== 'patch' && !wordFields) {
