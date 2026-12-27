@@ -78,3 +78,25 @@ documentation does not say how capture markers are stored or matched.
 - [ ] Data-bound content controls: update the data store and the text together.
 - [ ] Edits to table rows.
 - [ ] An MCP server: only if the existing project cannot call a command.
+
+## Paused: open a Neodoc document in other applications
+
+Agreed design, not started. Resume only if the Word work leaves room for it.
+
+- No plugins inside the host applications. A local helper is optional.
+- Obsidian gets an editable Markdown copy in the vault.
+- VSCode uses its built-in browser with `neodoc serve`. Editing and saving this way
+  was tried and works. Other editors fall back to the normal browser.
+- A chooser picks the target application. Copies go in `NAME.neodoc-work/` beside the
+  source and are never deleted automatically.
+- Changes made elsewhere come back through review, block by block. A changed source
+  stops the import.
+- Cloud targets (Microsoft 365, Google Docs) are optional and need sign-in.
+
+## Housekeeping
+
+- [ ] Review `docx-agent-editing` and merge it into `main`.
+- [ ] Tests leave `neodoc-*` folders in the system temp directory. Remove them after
+      each run.
+- [ ] Choose a package name before publishing to npm: `neodoc` belongs to another
+      project.
