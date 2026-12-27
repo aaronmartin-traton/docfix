@@ -335,7 +335,7 @@ test('PDF: absurd image dimensions and table spans are bounded and reported', as
 test('CLI: import does not follow a symlink out of the document directory', () => {
   const dir = tmpFile('page.html', '<html><body><main><p>hi</p><img src="leak.png" alt="x"></main></body></html>')
     .replace(/page\.html$/, '');
-  symlinkSync('/etc/hostname', `${dir}leak.png`);
+  symlinkSync(tmpFile('secret.txt', 'outside the document directory'), `${dir}leak.png`);
   const res = cli(['import', `${dir}page.html`, '-o', `${dir}out.nd.html`]);
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stderr, /not embedding leak\.png: outside/);

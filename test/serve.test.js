@@ -148,11 +148,13 @@ test('a symlink in the document directory cannot read outside it', async (t) => 
   const dir = mkdtempSync(join(tmpdir(), 'neodoc-serve-'));
   const file = join(dir, 'doc.nd.html');
   writeFileSync(file, format('<!doctype html><html><head><title>x</title></head><body><p>hi</p></body></html>', { style: 'none' }).text);
-  symlinkSync('/etc/passwd', join(dir, 'leak.txt'));
+  const secret = join(mkdtempSync(join(tmpdir(), 'neodoc-outside-')), 'secret.txt');
+  writeFileSync(secret, 'outside the document directory');
+  symlinkSync(secret, join(dir, 'leak.txt'));
   const server = await serve({ file, port: 0 });
   t.after(() => server.close());
 
   const res = await fetch(`http://127.0.0.1:${server.address().port}/leak.txt`);
   assert.equal(res.status, 403, 'a symlink is resolved before the request is answered');
-  assert.doesNotMatch(await res.text(), /root:/);
+  assert.doesNotMatch(await res.text(), /outside the document directory/);
 });
