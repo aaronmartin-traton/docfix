@@ -15,7 +15,7 @@ before relying on it for important documents. The Word-editing engine
 (`src/word-*.js`, `docs/WORD-EDITING.md`) targets requirements documents used with
 PLM systems; see [NEXT.md](NEXT.md).
 
-This fork is maintained at <https://github.com/aaronmartin-traton/neodoc>;
+This fork is maintained at <https://github.com/aaronmartin-traton/docfix>;
 upstream research lives at <https://github.com/asmartin-ai/neodoc>.
 
 

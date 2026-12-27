@@ -1,8 +1,8 @@
 {
-  "name": "neodoc",
+  "name": "docfix",
   "version": "1.1.0",
   "type": "module",
-  "description": "A single plaintext HTML file that replaces .docx: WYSIWYG markdown editing, images, comments, a CSS-selector CLI, markdown/docx export, and lossless in-place Word editing for agents.",
+  "description": "Lossless in-place .docx editing for agents: read, edit and verify Word files without converting them. DocLang projection, tracked changes, protect patterns, verify-before-write. Plus the upstream neodoc format and editor.",
   "keywords": [
     "document",
     "docx",
@@ -15,13 +15,13 @@
     "agents"
   ],
   "license": "MIT",
-  "homepage": "https://github.com/aaronmartin-traton/neodoc#readme",
+  "homepage": "https://github.com/aaronmartin-traton/docfix#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/aaronmartin-traton/neodoc.git"
+    "url": "git+https://github.com/aaronmartin-traton/docfix.git"
   },
   "bugs": {
-    "url": "https://github.com/aaronmartin-traton/neodoc/issues"
+    "url": "https://github.com/aaronmartin-traton/docfix/issues"
   },
   "bin": {
     "neodoc": "bin/neodoc.js",
@@ -42,7 +42,6 @@
     "test:docxtool": "cd docxtool && bun test",
     "lint:docxtool": "cd docxtool && bun run lint",
     "check:docxtool": "cd docxtool && bun run check",
-    "test:docxtool": "cd docxtool && bun test",
     "bundle": "node tools/bundle.js",
     "bench": "node bin/neodoc.js bench fixtures/basic.nd.html --rounds 20"
   },

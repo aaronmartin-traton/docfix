@@ -63,7 +63,7 @@ documentation does not say how capture markers are stored or matched.
 
 ## 4a. Shipped in this fork (2026-12-27)
 
-Done on the `docxtool` branch of `aaronmartin-traton/neodoc`, without real
+Done on the `docxtool` branch of `aaronmartin-traton/docfix`, without real
 documents and without Word:
 
 - **DocLang projection** (`src/doclang.js`): `openWord` → a DocLang XML instance.
