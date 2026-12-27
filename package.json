@@ -1,8 +1,8 @@
 {
   "name": "neodoc",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
-  "description": "A single plaintext HTML file that replaces .docx: WYSIWYG markdown editing, images, comments, a CSS-selector CLI, and markdown/docx export.",
+  "description": "A single plaintext HTML file that replaces .docx: WYSIWYG markdown editing, images, comments, a CSS-selector CLI, markdown/docx export, and lossless in-place Word editing for agents.",
   "keywords": [
     "document",
     "docx",
@@ -11,19 +11,21 @@
     "wysiwyg",
     "plaintext",
     "comments",
-    "cli"
+    "cli",
+    "agents"
   ],
   "license": "MIT",
-  "homepage": "https://github.com/asmartin-ai/neodoc#readme",
+  "homepage": "https://github.com/aaronmartin-traton/neodoc#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/asmartin-ai/neodoc.git"
+    "url": "git+https://github.com/aaronmartin-traton/neodoc.git"
   },
   "bugs": {
-    "url": "https://github.com/asmartin-ai/neodoc/issues"
+    "url": "https://github.com/aaronmartin-traton/neodoc/issues"
   },
   "bin": {
-    "neodoc": "bin/neodoc.js"
+    "neodoc": "bin/neodoc.js",
+    "docxtool": "bin/docxtool.js"
   },
   "files": [
     "bin",
@@ -33,9 +35,12 @@
     "docs"
   ],
   "scripts": {
-    "test": "node --test",
+    "test": "node --test && cd docxtool && bun test",
+    "test:neodoc": "node --test",
     "test:e2e": "playwright test",
     "lint": "oxlint",
+    "lint:docxtool": "cd docxtool && bun run lint",
+    "check:docxtool": "cd docxtool && bun run check",
     "bundle": "node tools/bundle.js",
     "bench": "node bin/neodoc.js bench fixtures/basic.nd.html --rounds 20"
   },

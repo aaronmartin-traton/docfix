@@ -13,10 +13,26 @@
     ".pi/**",
     ".roo/**",
     ".windsurf/**",
-    "tools/oxlint/anti-slop/**"
+    "tools/oxlint/anti-slop/**",
+    "dist/**",
+    "docxtool/node_modules/**",
+    "docxtool/dist/**",
+    "docxtool/.tmp/**",
+    "docxtool/npm-cache/**"
   ],
   "jsPlugins": [
-    { "name": "anti-slop", "specifier": "./tools/oxlint/anti-slop/index.ts" }
+    {
+      "name": "anti-slop",
+      "specifier": "./tools/oxlint/anti-slop/index.ts"
+    }
+  ],
+  "overrides": [
+    {
+      "files": ["docxtool/**/*.ts"],
+      "rules": {
+        "anti-slop/require-readable-spacing": "error"
+      }
+    }
   ],
   "rules": {
     "oxc/no-accumulating-spread": "error",
