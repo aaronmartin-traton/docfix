@@ -35,12 +35,14 @@
     "docs"
   ],
   "scripts": {
-    "test": "node --test && cd docxtool && bun test",
+    "test": "node --test test",
     "test:neodoc": "node --test",
     "test:e2e": "playwright test",
     "lint": "oxlint",
+    "test:docxtool": "cd docxtool && bun test",
     "lint:docxtool": "cd docxtool && bun run lint",
     "check:docxtool": "cd docxtool && bun run check",
+    "test:docxtool": "cd docxtool && bun test",
     "bundle": "node tools/bundle.js",
     "bench": "node bin/neodoc.js bench fixtures/basic.nd.html --rounds 20"
   },
