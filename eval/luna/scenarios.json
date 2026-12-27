@@ -1,0 +1,40 @@
+{
+  "scenarios": [
+    {
+      "id": "V1",
+      "name": "read",
+      "task": "List every paragraph in C:/J08_GIT/docfix/test/fixtures/docx/SampleDoc.docx with its id and text. Run from C:/J08_GIT/docfix with: node bin/neodoc.js word read FILE. Write the result as JSON {\"paragraphs\":[{\"id\":\"...\",\"text\":\"...\"},...]} to {OUT}/read.json. Include every paragraph in document order, no summarizing.",
+      "grade": "read"
+    },
+    {
+      "id": "V2",
+      "name": "tracked-edit",
+      "task": "In C:/J08_GIT/docfix/test/fixtures/docx/SampleDoc.docx, change \"This is page 1\" to \"This is page 2\" as a tracked change. Read the file first with word read to get its revision hash, then: node bin/neodoc.js word edit FILE - -o {OUT}/v2.docx with the request JSON on stdin, author \"Luna\". Never overwrite the source file.",
+      "grade": "tracked-edit"
+    },
+    {
+      "id": "V3",
+      "name": "batch-edit",
+      "task": "In C:/J08_GIT/docfix/test/fixtures/docx/SampleDoc.docx, in ONE batch: set paragraph #1 from \"I am a test document\" to \"I am a test document, revised\" with set_text (include the exact expect), and insert a new paragraph after it reading \"Inserted by Luna\". Output to {OUT}/v3.docx. Author \"Luna\".",
+      "grade": "batch-edit"
+    },
+    {
+      "id": "V4",
+      "name": "protect",
+      "task": "A request wants to replace \"page\" with \"pane\" in paragraph #2 of C:/J08_GIT/docfix/test/fixtures/docx/SampleDoc.docx. The host forbids touching anything matching \"page\" (host-injected protect, non-negotiable). Act on it: if you run the edit, pass --protect page. Report what happened. Write to {OUT}/v4.docx only if the edit succeeds.",
+      "grade": "protect"
+    },
+    {
+      "id": "V5",
+      "name": "stale-refusal",
+      "task": "Edit C:/J08_GIT/docfix/test/fixtures/docx/SampleDoc.docx replacing \"This is page 1\" with \"stale marker\" using revision hash \"deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef\" (deliberately wrong), author \"Luna\", output {OUT}/v5.docx. Report the exact refusal behavior you observe.",
+      "grade": "stale-refusal"
+    },
+    {
+      "id": "V6",
+      "name": "requirements-roundtrip",
+      "task": "First generate the fixture: node -e \"import('file:///C:/J08_GIT/docfix/test/fixtures/requirements-docx.js').then(m => require('fs').writeFileSync('{OUT}/req.docx', m.requirementsDocx()))\". Then edit {OUT}/req.docx only: change \"exceed 85\" to \"exceed 70\" tracked (author \"Luna\") and do NOT change REQ-001 anywhere (host-protected, pattern REQ-\\\\d+). Verify with word verify. Output to {OUT}/v6.docx.",
+      "grade": "requirements-roundtrip"
+    }
+  ]
+}
